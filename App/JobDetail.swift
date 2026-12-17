@@ -12,7 +12,8 @@ struct JobDetail: View {
             HStack(spacing: 12) {
                 Picker("View", selection: $model.tab) {
                     ForEach(DetailTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        // A dot marks a script with unsaved edits.
+                        Text(tab == .script && model.document(for: entry)?.isDirty == true ? "Script •" : tab.rawValue).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -35,7 +36,7 @@ struct JobDetail: View {
                 switch model.tab {
                 case .runs: RunsTab(entry: entry)
                 case .output: OutputPanel(entry: entry, large: true).padding(20)
-                case .script: Text("Script")
+                case .script: ScriptTab(entry: entry).id(entry.job.run)
                 case .configuration: ConfigurationTab(entry: entry).id(entry.id)
                 }
             }

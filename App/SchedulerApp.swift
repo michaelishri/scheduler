@@ -26,6 +26,11 @@ struct SchedulerApp: App {
                 .accessibilityLabel(model.engine.runner.running.isEmpty ? "Scheduler" : "Scheduler, a job is running")
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
     }
 }
 
@@ -36,6 +41,13 @@ struct SchedulerCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Job") { model.newJob() }
                 .keyboardShortcut("n")
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save Script") { model.currentDocument.map { model.save($0) } }
+                .keyboardShortcut("s")
+                .disabled(model.tab != .script || model.currentDocument?.canSave != true)
+            Button("Revert Script") { model.currentDocument?.revert() }
+                .disabled(model.tab != .script || model.currentDocument?.canRevert != true)
         }
         CommandMenu("Job") {
             let entry = model.selectedEntry
@@ -87,12 +99,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func clockChanged() { AppModel.shared.engine.clockDidChange() }
 
+    /// Coming back to the app: pick up anything that changed on disk meanwhile.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        AppModel.shared.refreshFromDisk()
+    }
+
     /// Closing the window leaves the app, and so the schedule, running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let running = AppModel.shared.engine.runner.running.count
-        guard running > 0, !quitWithoutAsking else { return .terminateNow }
+        guard !quitWithoutAsking else { return .terminateNow }
+        let model = AppModel.shared
+        let unsaved = model.unsavedDocuments
+        if !unsaved.isEmpty {
+            let alert = NSAlert()
+            let names = unsaved.map(\.url.lastPathComponent).sorted().joined(separator: ", ")
+            alert.messageText = unsaved.count == 1 ? "Save the edits to \(names)?" : "Save the edits to \(unsaved.count) scripts?"
+            alert.informativeText = unsaved.count == 1 ? "The edits are lost if you do not save them." : "\(names). The edits are lost if you do not save them."
+            alert.addButton(withTitle: unsaved.count == 1 ? "Save" : "Save All")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Discard Edits")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                unsaved.forEach { model.save($0) }
+                // A script still waiting on a changed-on-disk decision cannot be saved: stay open.
+                if !model.unsavedDocuments.isEmpty { return .terminateCancel }
+            case .alertSecondButtonReturn:
+                return .terminateCancel
+            default:
+                break
+            }
+        }
+        let running = model.engine.runner.running.count
+        guard running > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = running == 1 ? "A job is still running." : "\(running) jobs are still running."
         alert.informativeText = "Quitting stops them. Scheduled jobs do not run while Scheduler is not open."

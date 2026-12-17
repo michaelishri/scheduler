@@ -192,7 +192,14 @@ public final class RunStore {
         return text
     }
 
+    /// Removes a job's history. A run of it that is still going is forgotten too: nothing more is recorded for it.
     public func removeAll(jobID: String) {
+        for (runID, run) in open where run.jobID == jobID {
+            try? run.handle?.close()
+            open[runID] = nil
+            liveOutput[runID] = nil
+        }
+        if let lastRead, runs[jobID]?.contains(where: { $0.id == lastRead.id }) == true { self.lastRead = nil }
         try? files.removeItem(at: folder(jobID))
         runs[jobID] = nil
     }

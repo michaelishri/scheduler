@@ -108,12 +108,12 @@ struct PopoverRow: View {
                 }
                 Spacer(minLength: 6)
                 if running {
-                    Button("Stop", systemImage: "stop.fill") { model.stop(entry.id) }
+                    Button("Stop \(entry.job.name)", systemImage: "stop.fill") { model.stop(entry.id) }
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.red)
                         .help("Stop \(entry.job.name)")
                 } else {
-                    Button("Run now", systemImage: "play.fill") { model.runNow(entry.id) }
+                    Button("Run \(entry.job.name) now", systemImage: "play.fill") { model.runNow(entry.id) }
                         .labelStyle(.iconOnly)
                         .disabled(!entry.hasValidSettings || entry.job.scriptURL == nil)
                         .help("Run \(entry.job.name) now")

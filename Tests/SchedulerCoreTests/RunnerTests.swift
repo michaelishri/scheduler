@@ -162,6 +162,34 @@ func processExists(_ pid: pid_t) -> Bool {
         #expect(ScriptCommand.make(script: URL(fileURLWithPath: python), loginShell: false) == .init(executable: "/usr/bin/env", arguments: ["python3", python]))
     }
 
+    @Test func commandLinesForEachKindOfFile() {
+        let withLine = folder.script("a.sh", "#!/bin/sh\necho\n")
+        let withLineNotExecutable = folder.script("b.py", "#!/usr/bin/env python3\nprint()\n", executable: false)
+        let bareExecutable = folder.script("c.sh", "echo\n")
+        let bare = folder.script("d.sh", "echo\n", executable: false)
+        #expect(ScriptCommand.directArguments(URL(fileURLWithPath: withLine)) == [withLine])
+        #expect(ScriptCommand.directArguments(URL(fileURLWithPath: withLineNotExecutable)) == ["/usr/bin/env", "python3", withLineNotExecutable])
+        #expect(ScriptCommand.directArguments(URL(fileURLWithPath: bareExecutable)) == ["/bin/sh", bareExecutable])
+        #expect(ScriptCommand.directArguments(URL(fileURLWithPath: bare)) == ["/bin/sh", bare])
+        // A compiled program runs as itself.
+        #expect(ScriptCommand.directArguments(URL(fileURLWithPath: "/bin/echo")) == ["/bin/echo"])
+    }
+
+    @Test func quittingLeavesNothingRunning() async throws {
+        let (runner, store) = makeRunner()
+        let pidFile = folder.url.appendingPathComponent("stubborn.pid").path
+        // Ignores the polite signal, and so does its child.
+        let path = folder.script("stubborn.sh", "#!/bin/sh\ntrap '' TERM\n(trap '' TERM; sleep 60) &\necho $! > '\(pidFile)'\necho up\nwait\n")
+        let record = try #require(runner.start(job("stubborn", path), trigger: .manual))
+        #expect(await eventually { store.liveOutput[record.id] == "up\n" })
+        let child = pid_t(try #require(Int32((folder.read("stubborn.pid") ?? "").trimmingCharacters(in: .whitespacesAndNewlines))))
+
+        runner.shutdown(grace: 0.3)
+        #expect(!runner.isRunning("stubborn"))
+        #expect(store.latest("stubborn")?.status == .stopped)
+        #expect(await eventually { !processExists(child) })
+    }
+
     @Test func runsThroughALoginShell() async throws {
         let store = RunStore(root: folder.url.appendingPathComponent("runs"))
         let runner = JobRunner(store: store)
@@ -318,6 +346,23 @@ func processExists(_ pid: pid_t) -> Bool {
         try engine.jobs.update(job)
         #expect(engine.status(of: "disk") == .paused)
         #expect(engine.scheduler.nextRuns["disk"] == nil)
+    }
+
+    @Test func deletingARunningJobLeavesNoHistoryBehind() async throws {
+        let slow = folder.script("slow.sh", "#!/bin/sh\necho tick\nsleep 30\n")
+        folder.write("jobs/slow.yaml", "name: Slow\nrun: \(slow)\nevery: 15m\n")
+        let engine = makeEngine(FakeClock(date("2026-12-17 14:39:00")))
+        engine.start(watching: false)
+        engine.runNow("slow")
+        #expect(await eventually { engine.runs.latest("slow").map { engine.runs.output(of: $0) } == "tick\n" })
+
+        try engine.delete("slow")
+        #expect(engine.runs.runs["slow"] == nil)
+        #expect(await eventually { !engine.isRunning("slow") })
+        // The run ending afterwards must not bring its record back.
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(!folder.exists("support/runs/slow"))
+        #expect(engine.runs.runs["slow"] == nil)
     }
 
     @Test func deletingAJobRemovesItsFileAndHistory() async throws {

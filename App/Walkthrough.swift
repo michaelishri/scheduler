@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import SchedulerCore
+import SwiftUI
 
 /// A self-driving check of the real app, for development only (not in release builds).
 ///
@@ -77,9 +78,9 @@ enum Walkthrough {
             """, executable: true)
             write("scripts/slow-backup.sh", """
             #!/bin/bash
-            echo "Starting backup of 40 folders"
-            for i in $(seq 1 40); do
-              echo "[$i/40] copied folder-$i"
+            echo "Starting backup of 80 folders"
+            for i in $(seq 1 80); do
+              echo "[$i/80] copied folder-$i"
               sleep 0.25
             done
             echo "Backup finished"
@@ -134,6 +135,16 @@ enum Walkthrough {
             return condition()
         }
 
+        /// The read-only text view showing run output, and its scroll position.
+        var outputScroll: NSScrollView? {
+            (find(main?.contentView, { ($0 as? NSTextView)?.isEditable == false }) as? NSTextView)?.enclosingScrollView
+        }
+
+        func isAtBottom(_ scroll: NSScrollView) -> Bool {
+            guard let document = scroll.documentView else { return false }
+            return scroll.contentView.bounds.maxY >= document.frame.height - 4
+        }
+
         var window: NSWindow? {
             NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && $0.contentView != nil && !($0 is NSPanel) }
         }
@@ -166,6 +177,7 @@ enum Walkthrough {
         }
 
         func finish() {
+            UserDefaults.standard.removePersistentDomain(forName: AppModel.sandboxDefaultsName)
             lines.append("")
             lines.append(failures == 0 ? "All checks passed." : "\(failures) check(s) FAILED.")
             try? lines.joined(separator: "\n").write(to: output.appendingPathComponent("walkthrough.log"), atomically: true, encoding: .utf8)
@@ -223,8 +235,27 @@ enum Walkthrough {
             let live = engine.runs.latest("slow-backup")
             let early = live.map { engine.runs.output(of: $0) } ?? ""
             check("the slow job is running", engine.isRunning("slow-backup") && live?.status == .running)
-            check("output arrives while it runs", early.contains("[3/40]") && !early.contains("Backup finished"), early)
+            check("output arrives while it runs", early.contains("[3/80]") && !early.contains("Backup finished"), early)
             await picture("04-live-on-runs-tab")
+
+            // Follow output: pinned to the end until the view is scrolled up.
+            await until(8) { live.map { engine.runs.output(of: $0).contains("[20/80]") } ?? false }
+            await pause(0.3)
+            if let scroll = outputScroll {
+                check("while following, the newest output is in view", isAtBottom(scroll) && scroll.contentView.bounds.minY > 0, "\(scroll.contentView.bounds)")
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+                await pause(0.4)
+                check("scrolling up turns Follow output off", !model.follow)
+                await pause(0.8)
+                check("and the view stays where it was put while output keeps arriving", scroll.contentView.bounds.minY < 2, "\(scroll.contentView.bounds)")
+                model.follow = true
+                await pause(0.5)
+                check("turning Follow output back on jumps to the newest output", model.follow && isAtBottom(scroll), "\(model.follow) \(scroll.contentView.bounds)")
+            } else {
+                check("the output view was found", false)
+            }
+
             model.tab = .output
             await picture("05-live-on-output-tab")
             model.follow = false
@@ -236,7 +267,7 @@ enum Walkthrough {
             let stopped = await until(8) { !engine.isRunning("slow-backup") }
             let after = engine.runs.latest("slow-backup")
             check("Stop ended the run", stopped && after?.status == .stopped, "\(String(describing: after))")
-            check("the output so far was kept", after.map { engine.runs.output(of: $0).contains("[3/40]") } ?? false)
+            check("the output so far was kept", after.map { engine.runs.output(of: $0).contains("[3/80]") } ?? false)
             await picture("07-stopped-on-output-tab")
 
             // Run it again so there are two runs to step between.
@@ -287,6 +318,12 @@ enum Walkthrough {
             check("New job creates a file and opens Configuration", model.selection == "new-job" && model.tab == .configuration && fileText("new-job") == "name: New job\nrun: \"\"\nevery: 60m\n", fileText("new-job"))
             check("a job with no script is not scheduled", engine.scheduler.nextRuns["new-job"] == nil)
             await picture("13-new-job")
+
+            // Which app "Open in editor" would hand files to (nothing is opened here).
+            let scriptApp = ExternalEditor.application(for: home.appendingPathComponent("scripts/check-disk.sh"), preferred: nil)
+            let terminals = ["com.apple.Terminal", "com.googlecode.iterm2"]
+            check("an executable script would open in an editor, not a terminal", scriptApp.map { !terminals.contains(Bundle(url: $0)?.bundleIdentifier ?? "") } ?? false, "\(String(describing: scriptApp))")
+            note("Open in editor would use: \(scriptApp.map { ExternalEditor.name(of: $0) } ?? "nothing") for scripts, \(ExternalEditor.application(for: engine.jobs.fileURL(for: "check-disk"), preferred: nil).map { ExternalEditor.name(of: $0) } ?? "nothing") for job files; \(ExternalEditor.candidates().count) editors offered in Settings.")
             var trashed: URL?
             engine.jobs.trash = { url in
                 var result: NSURL?
@@ -350,6 +387,137 @@ enum Walkthrough {
 
         func later() async {
             await menuBar()
+            await scriptEditor()
+            await settings()
+        }
+
+        func mode(_ url: URL) -> Int {
+            ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        }
+
+        func scriptEditor() async {
+            let engine = model.engine
+            let file = home.appendingPathComponent("scripts/check-disk.sh")
+            func onDisk() -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "<missing>" }
+
+            model.selection = "check-disk"
+            model.tab = .script
+            await until { self.model.currentDocument != nil }
+            guard let document = model.currentDocument else {
+                check("the Script tab opens the job's script", false)
+                return
+            }
+            check("the Script tab opens the job's script", document.text.hasPrefix("#!/bin/bash") && !document.isDirty)
+            await picture("16-script-tab")
+
+            // Edit and save in the app.
+            document.text += "echo \"edited in Scheduler\"\n"
+            check("typing marks the script as edited", document.isDirty && document.canSave && document.canRevert)
+            check("the file is untouched until Save", !onDisk().contains("edited in Scheduler"))
+            await picture("17-script-edited")
+            model.save(document)
+            check("Save writes the file and keeps it executable", onDisk().hasSuffix("echo \"edited in Scheduler\"\n") && mode(file) == 0o755 && !document.isDirty, "\(String(mode(file), radix: 8))")
+            model.runNow("check-disk")
+            await until { !engine.isRunning("check-disk") }
+            check("the next run uses the saved script", engine.runs.latest("check-disk").map { engine.runs.output(of: $0).contains("edited in Scheduler") } ?? false)
+
+            // Changed outside with no unsaved edits: loads quietly.
+            write("scripts/check-disk.sh", onDisk() + "# added in another editor\n", executable: true)
+            let reloaded = await until { document.text.hasSuffix("# added in another editor\n") }
+            check("an outside change loads quietly when there are no unsaved edits", reloaded && document.conflict == nil && !document.isDirty)
+
+            // Changed outside with unsaved edits: the banner, then "Keep my edits".
+            let mine = document.text + "# my unsaved edit\n"
+            document.text = mine
+            write("scripts/check-disk.sh", onDisk() + "# their change\n", executable: true)
+            let asked = await until { document.conflict == .changedOnDisk }
+            check("an outside change with unsaved edits raises the banner", asked && document.text == mine)
+            check("Save and Revert wait for the choice", !document.canSave && !document.canRevert)
+            await picture("18-script-changed-on-disk")
+            document.keepMine()
+            check("Keep my edits keeps them, still unsaved", document.conflict == nil && document.text == mine && document.isDirty && document.canSave)
+            model.save(document)
+            check("and the next Save replaces the version on disk", onDisk() == mine && !document.isDirty)
+
+            // The same again, taking the version on disk.
+            document.text = mine + "# another unsaved edit\n"
+            let theirs = mine + "# their second change\n"
+            write("scripts/check-disk.sh", theirs, executable: true)
+            await until { document.conflict == .changedOnDisk }
+            document.useDiskVersion()
+            check("Use version on disk drops the edits and loads the file", document.conflict == nil && document.text == theirs && !document.isDirty)
+
+            // The file goes missing.
+            try? FileManager.default.removeItem(at: file)
+            let missing = await until { document.conflict == .missing }
+            check("a deleted script is reported, with its text kept", missing && document.text == theirs && document.canSave)
+            await picture("19-script-missing")
+            model.runNow("check-disk")
+            await until { !engine.isRunning("check-disk") }
+            let failed = engine.runs.latest("check-disk")
+            check("a run with no script is recorded as failed", failed?.status == .failed && failed.map { engine.runs.output(of: $0).hasPrefix("Script not found") } == true)
+            model.save(document)
+            check("Save puts the script back, executable", onDisk() == theirs && mode(file) == 0o755 && document.conflict == nil)
+
+            // Editor settings.
+            model.settings.editorAppearance = .dark
+            model.settings.editorWrapsLines = true
+            model.settings.editorFontSize = 14
+            model.settings.editorShowsLineNumbers = false
+            await picture("20-editor-dark-wrapped-no-numbers")
+            model.settings.editorAppearance = .system
+            model.settings.editorWrapsLines = false
+            model.settings.editorFontSize = 12
+            model.settings.editorShowsLineNumbers = true
+
+            model.selection = "heartbeat"
+            await until { self.model.currentDocument?.url.lastPathComponent == "heartbeat.py" }
+            await picture("21-python-script")
+
+            // A path with no file yet: write the script in the app.
+            if var job = entry("renew-certs")?.job {
+                job.run = home.appendingPathComponent("scripts/brand-new.sh").path
+                model.update(job)
+            }
+            model.selection = "renew-certs"
+            await until { self.model.currentDocument?.url.lastPathComponent == "brand-new.sh" }
+            if let fresh = model.currentDocument {
+                check("a path with no file opens as an empty script", fresh.text.isEmpty && !fresh.exists && fresh.conflict == nil)
+                fresh.text = "#!/bin/sh\necho made in Scheduler\n"
+                model.save(fresh)
+                model.runNow("renew-certs")
+                await until { !engine.isRunning("renew-certs") }
+                let run = engine.runs.latest("renew-certs")
+                check("a script written in the app runs", run?.status == .succeeded && run.map { engine.runs.output(of: $0) } == "made in Scheduler\n", "\(String(describing: run))")
+            } else {
+                check("a path with no file opens as an empty script", false)
+            }
+        }
+
+        func settings() async {
+            // The gear's panel, opened the way the button does.
+            model.selection = "check-disk"
+            model.tab = .script
+            await pause(0.4)
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            model.showEditorSettings = true
+            var panel: NSWindow?
+            await until(4) {
+                panel = NSApp.windows.first { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+                return panel != nil
+            }
+            check("the gear opens the editor settings panel", panel != nil)
+            if let panel { await picture("22-editor-settings-panel", of: panel) }
+            model.showEditorSettings = false
+            await pause(0.4)
+
+            // The Settings window's content, shown in a plain window for the picture.
+            let host = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().environment(model)))
+            host.title = "Settings"
+            host.makeKeyAndOrderFront(nil)
+            await picture("23-settings-general", of: host)
+            host.close()
+            model.tab = .runs
         }
 
         func menuBar() async {
@@ -383,4 +551,5 @@ enum Walkthrough {
         }
     }
 }
+
 #endif

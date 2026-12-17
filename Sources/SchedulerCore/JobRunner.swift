@@ -93,8 +93,11 @@ public final class JobRunner {
         }
     }
 
-    /// Ends every running script at once and records the runs as stopped. For when the app quits.
-    public func shutdown() {
+    /// Ends every running script and records the runs as stopped. For when the app quits:
+    /// scripts get `grace` seconds to finish cleanly, then whatever is left is killed, so nothing outlives the app.
+    public func shutdown(grace: TimeInterval = 2) {
+        guard !active.isEmpty else { return }
+        let groups = active.values.map(\.pid)
         for (jobID, entry) in active {
             killpg(entry.pid, SIGTERM)
             entry.reader.cancel()
@@ -102,6 +105,12 @@ public final class JobRunner {
             running[jobID] = nil
         }
         active.removeAll()
+        let deadline = Date().addingTimeInterval(grace)
+        // killpg with signal 0 only asks whether anything in the group is still there.
+        while Date() < deadline, groups.contains(where: { killpg($0, 0) == 0 }) {
+            usleep(50_000)
+        }
+        for group in groups { killpg(group, SIGKILL) }
     }
 
     private func launch(_ script: URL) throws -> ProcessLauncher.Child {

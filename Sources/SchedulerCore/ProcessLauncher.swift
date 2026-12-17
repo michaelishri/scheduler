@@ -143,12 +143,24 @@ public enum ScriptCommand {
         )
     }
 
-    /// An executable file runs as itself; otherwise its "#!" line picks the interpreter, falling back to sh.
+    /// A program or a script with a "#!" line that is executable runs as itself. A script that is not
+    /// executable runs with the interpreter its "#!" line names. Text with no "#!" line runs with sh.
     static func directArguments(_ script: URL) -> [String] {
         let path = script.path
-        if FileManager.default.isExecutableFile(atPath: path) { return [path] }
-        if let interpreter = interpreter(of: script) { return interpreter + [path] }
-        return ["/bin/sh", path]
+        let executable = FileManager.default.isExecutableFile(atPath: path)
+        if let interpreter = interpreter(of: script) {
+            return executable ? [path] : interpreter + [path]
+        }
+        return executable && isProgram(script) ? [path] : ["/bin/sh", path]
+    }
+
+    /// True for a compiled program (Mach-O, thin or universal).
+    static func isProgram(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 4), head.count == 4 else { return false }
+        let magic = head.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        return [0xFEED_FACE, 0xFEED_FACF, 0xCEFA_EDFE, 0xCFFA_EDFE, 0xCAFE_BABE, 0xBEBA_FECA].contains(magic)
     }
 
     static func interpreter(of script: URL) -> [String]? {

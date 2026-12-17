@@ -30,7 +30,8 @@ struct MainWindow: View {
             Button("Delete job", role: .destructive) { model.delete(entry) }
             Button("Cancel", role: .cancel) {}
         } message: { entry in
-            Text("This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched.")
+            Text("This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched."
+                + (model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""))
         }
         .alert(
             "Scheduler",

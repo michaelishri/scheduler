@@ -26,6 +26,10 @@ final class AppModel {
     /// The job waiting for the "Delete?" question to be answered.
     var deleteCandidate: JobEntry?
     var alertMessage: String?
+    /// The editor settings panel on the Script tab.
+    var showEditorSettings = false
+    /// Scripts opened in the editor, by file path. They stay open so unsaved edits survive switching jobs and tabs.
+    private(set) var documents: [String: ScriptDocument] = [:]
     /// The run picked in each job's table. No entry means "the newest".
     private var pickedRun: [String: String] = [:]
 
@@ -129,6 +133,9 @@ final class AppModel {
         let ids = engine.jobs.entries.map(\.id)
         do {
             try engine.delete(entry.id)
+            if let path = entry.job.scriptURL?.path, !engine.jobs.jobs.contains(where: { $0.scriptURL?.path == path }) {
+                documents.removeValue(forKey: path)?.stopWatching()
+            }
             pickedRun[entry.id] = nil
             if selection == entry.id {
                 // Select the neighbour, so the window is never left on nothing.
@@ -140,6 +147,37 @@ final class AppModel {
         } catch {
             alertMessage = "The job could not be deleted. \(error.localizedDescription)"
         }
+    }
+
+    // MARK: Scripts
+
+    func document(for entry: JobEntry) -> ScriptDocument? {
+        entry.job.scriptURL.flatMap { documents[$0.path] }
+    }
+
+    func openDocument(for entry: JobEntry) {
+        guard let url = entry.job.scriptURL, documents[url.path] == nil else { return }
+        let document = ScriptDocument(url: url)
+        document.startWatching()
+        documents[url.path] = document
+    }
+
+    var currentDocument: ScriptDocument? { selectedEntry.flatMap { document(for: $0) } }
+
+    var unsavedDocuments: [ScriptDocument] { documents.values.filter(\.isDirty) }
+
+    func save(_ document: ScriptDocument) {
+        do {
+            try document.save()
+        } catch {
+            alertMessage = "The script could not be saved. \(error.localizedDescription)"
+        }
+    }
+
+    /// Looks at every open script and the jobs folder again, in case a change notice was missed.
+    func refreshFromDisk() {
+        engine.jobs.reload()
+        for document in documents.values { document.diskChanged() }
     }
 
     // MARK: Files
