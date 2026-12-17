@@ -1,6 +1,6 @@
 APP := build/Build/Products/Debug/Scheduler.app
 
-.PHONY: test project app run walkthrough walkthrough-quick clean
+.PHONY: test project app release run walkthrough walkthrough-quick clean
 
 # Core logic tests (no Xcode project needed).
 test:
@@ -14,20 +14,27 @@ project:
 app: project
 	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Debug -derivedDataPath build build
 
+# Optimised build, for everyday use: build/Build/Products/Release/Scheduler.app
+release: project
+	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build build
+
 run: app
 	open $(APP)
 
-# Development check: drives the built app through its main actions in a throwaway folder,
+# Development check: the built app drives itself through its main actions in a throwaway folder,
 # saving pictures of the window and a pass/fail log to build/walkthrough.
+# Started with "open" so it launches like a normal app; -W waits for it to quit.
+WALK := --env "SCHEDULER_HOME=$(CURDIR)/build/walkthrough-home" --env "SCHEDULER_WALKTHROUGH=$(CURDIR)/build/walkthrough"
+
 walkthrough: app
 	rm -rf build/walkthrough build/walkthrough-home
-	SCHEDULER_HOME="$(CURDIR)/build/walkthrough-home" SCHEDULER_WALKTHROUGH="$(CURDIR)/build/walkthrough" $(APP)/Contents/MacOS/Scheduler
+	open -W -n $(WALK) $(APP)
 	cat build/walkthrough/walkthrough.log
 
-# The same, without the minute-long wait for a scheduled run at the end.
+# The same, without the wait of up to a minute for a scheduled run at the end.
 walkthrough-quick: app
 	rm -rf build/walkthrough build/walkthrough-home
-	SCHEDULER_WALKTHROUGH_QUICK=1 SCHEDULER_HOME="$(CURDIR)/build/walkthrough-home" SCHEDULER_WALKTHROUGH="$(CURDIR)/build/walkthrough" $(APP)/Contents/MacOS/Scheduler
+	open -W -n $(WALK) --env SCHEDULER_WALKTHROUGH_QUICK=1 $(APP)
 	cat build/walkthrough/walkthrough.log
 
 clean:

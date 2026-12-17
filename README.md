@@ -1,0 +1,138 @@
+# Scheduler
+
+A macOS app that runs your scripts on a schedule: at a time of day, or every N minutes.
+Each job is one small YAML file. The app shows every run's output, live while it runs,
+and lets you start or stop a job by hand from the window or from the menu bar.
+
+Requires macOS 15 or later. Building needs Xcode 16 or later and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+## Build and run
+
+```sh
+make run        # generate the Xcode project, build, and open the app
+make test       # run the logic tests (no Xcode project needed)
+make release    # optimised build in build/Build/Products/Release/Scheduler.app
+```
+
+To keep it, copy the release build to your Applications folder:
+
+```sh
+make release && cp -R build/Build/Products/Release/Scheduler.app /Applications/
+```
+
+The app is signed to run on the Mac that built it. It is not sandboxed, because its job is
+to run your scripts.
+
+## Jobs
+
+A job is a file in `~/.config/scheduler/jobs/`. The file name (without `.yaml`) is the job's id.
+
+```yaml
+name: Renew certificates
+run: ~/scripts/renew-certs.sh
+at: "09:30"        # or  every: 15m
+days: [mon]        # optional, with "at": mon tue wed thu fri sat sun
+enabled: false     # optional, default true
+```
+
+- `every` takes minutes or hours: `15m`, `2h`. Runs are aligned to the clock, so `every: 15m`
+  runs at :00, :15, :30 and :45.
+- `at` is a 24-hour time in quotes. Without `days` it runs every day.
+- The window is the main way to edit a job; every change there is written to the file at once.
+  Edits made to the file in another editor are picked up as soon as they are saved.
+- If a file cannot be read, the job is marked with the line that is wrong and keeps running on
+  its last valid settings. "Restore last valid file" writes those settings back.
+- Deleting a job moves its file to the Trash and removes its run history. The script is not touched.
+
+## How jobs run
+
+- Scripts run through your login shell, so they see the same `PATH` as in Terminal. The working
+  folder is the script's own folder.
+- A script that is not marked executable still runs, using the interpreter named on its first
+  line (`#!/usr/bin/env python3`), or `sh` if there is none.
+- A job never overlaps itself. If it is still running when its next time comes, that run is skipped.
+- Stop asks the script, and everything it started, to end, then forces it after 5 seconds.
+- Jobs run only while Scheduler is open. Closing the window leaves it running in the menu bar;
+  quitting stops the schedule. "Open Scheduler at login" is in Settings and is off by default.
+- If the Mac was asleep at a job's time of day, the job runs once when it wakes. "Every" jobs
+  simply resume.
+- The last 50 runs of each job are kept, with up to 5 MB of output per run.
+
+## Scripts
+
+The Script tab edits the job's script in the app, with syntax colours for shell, Python, Ruby and
+JavaScript. Save (⌘S) writes the file; runs always use the saved file, never unsaved edits.
+
+If another app changes the script while you have unsaved edits, a banner offers
+"Keep my edits" (your next Save replaces the file) or "Use version on disk". With no unsaved
+edits the new version simply loads. If the file is deleted, Save puts it back.
+
+Font size, tab width, appearance, line wrapping, line numbers and the external editor used by
+"Open in editor" are under the gear on the Script tab and in Settings (⌘,).
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| ⌘N | New job |
+| ⌘R | Run the selected job now |
+| ⌘. | Stop the selected job |
+| ⌘S | Save the script |
+| ⌘⌫ | Delete the selected job |
+| ⌘, | Settings |
+
+## Where things are kept
+
+| What | Where |
+|---|---|
+| Job files | `~/.config/scheduler/jobs/` |
+| Run history and output | `~/Library/Application Support/Scheduler/runs/` |
+| Last valid copy of each job file | `~/Library/Application Support/Scheduler/last-valid/` |
+| Preferences | `cc.mishri.scheduler` (`~/Library/Preferences/cc.mishri.scheduler.plist`) |
+
+To try the app without touching any of that, start it with `SCHEDULER_HOME` set to a spare folder.
+Jobs then live in `<folder>/jobs`, history in `<folder>/support`, and preferences in a separate
+domain, `cc.mishri.scheduler.sandbox`.
+
+```sh
+open -n --env SCHEDULER_HOME=/tmp/scheduler-trial build/Build/Products/Debug/Scheduler.app
+```
+
+## Removing it
+
+1. In Settings, switch off "Open Scheduler at login" (or remove Scheduler under
+   System Settings > General > Login Items).
+2. Quit Scheduler and delete the app.
+3. Delete its data, if you no longer want it:
+
+```sh
+rm -rf ~/.config/scheduler ~/Library/Application\ Support/Scheduler
+defaults delete cc.mishri.scheduler
+defaults delete cc.mishri.scheduler.sandbox   # only exists if SCHEDULER_HOME was used
+```
+
+Your scripts are never stored by the app; they stay wherever you keep them.
+
+## Development
+
+```
+Package.swift              SchedulerCore library and its tests (one dependency: Yams, for YAML)
+project.yml                XcodeGen spec for the app; Scheduler.xcodeproj is generated, not checked in
+Sources/SchedulerCore/     everything except the views: job files, schedule, runner, history, script documents
+Tests/SchedulerCoreTests/  tests for all of the above
+App/                       SwiftUI views and the wiring between them and SchedulerCore
+```
+
+`make walkthrough` builds the app and has it drive itself through its main actions in a throwaway
+folder (`build/walkthrough-home`): running, live output, stopping, editing a job file from outside,
+a broken file and its restore, the script editor and its banners, deleting a job, hiding and
+showing the menu bar icon, and a scheduled run with the window closed. It writes a pass/fail log
+and pictures of the window to `build/walkthrough/`. `make walkthrough-quick` skips the wait of up
+to a minute for the scheduled run. The walkthrough calls the same functions the buttons call; it
+does not click the buttons themselves. It exists only in debug builds.
+
+## Not included
+
+Jobs made of several steps, notifications, time limits for a run, per-job environment variables,
+signing for distribution, and running jobs while the app is quit.
