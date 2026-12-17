@@ -74,6 +74,8 @@ public enum Highlighter {
             "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function",
             "select", "time", "return", "exit", "break", "continue", "local", "export", "readonly", "declare", "typeset",
             "unset", "set", "shift", "source", "trap", "exec", "eval",
+            // Built-in commands, coloured with the keywords as the design does.
+            "echo", "printf", "read", "cd", "test",
         ],
         .python: [
             "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",

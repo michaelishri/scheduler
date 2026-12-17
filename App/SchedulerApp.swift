@@ -15,14 +15,16 @@ struct SchedulerApp: App {
             MainWindow()
                 .environment(model)
         }
-        .defaultSize(width: 1080, height: 700)
+        // The design has no title bar: the sidebar runs to the top edge, behind the window's buttons.
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1020, height: 790)
         .commands { SchedulerCommands(model: model) }
 
         MenuBarExtra(isInserted: $showMenuBarIcon) {
             MenuBarPopover()
                 .environment(model)
         } label: {
-            Image(systemName: model.engine.runner.running.isEmpty ? "clock.badge.checkmark" : "clock.arrow.circlepath")
+            Image(nsImage: Glyph.menuBarImage(running: !model.engine.runner.running.isEmpty))
                 .accessibilityLabel(model.engine.runner.running.isEmpty ? "Scheduler" : "Scheduler, a job is running")
         }
         .menuBarExtraStyle(.window)

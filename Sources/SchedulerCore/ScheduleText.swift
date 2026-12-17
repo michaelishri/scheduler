@@ -38,6 +38,14 @@ public enum ScheduleText {
         return "\(day(date, now: now, calendar: calendar, lowercase: true)) at \(clock(date, calendar))"
     }
 
+    /// The same, kept short for narrow places: "in 6 min", "today 23:45", "tomorrow 02:00", "Mon 21 Dec".
+    public static func nextShort(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let delta = date.timeIntervalSince(now)
+        if delta < 3600 { return next(date, now: now, calendar: calendar) }
+        let day = day(date, now: now, calendar: calendar, lowercase: true)
+        return day == "today" || day == "tomorrow" ? "\(day) \(clock(date, calendar))" : day
+    }
+
     /// When a run started: "Today 14:30", "Yesterday 02:00", "Tue 15 Dec 02:00".
     public static func started(_ date: Date, now: Date, calendar: Calendar) -> String {
         "\(day(date, now: now, calendar: calendar, lowercase: false)) \(clock(date, calendar))"

@@ -5,42 +5,56 @@ struct MainWindow: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        NavigationSplitView {
+        HStack(spacing: 0) {
+            // 240 with its dividing line, as in the design.
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
-        } detail: {
+                .frame(width: 239)
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(width: 1)
             Group {
                 if model.engine.jobs.entries.isEmpty {
                     NoJobs()
                 } else if let entry = model.selectedEntry {
                     JobDetail(entry: entry)
                 } else {
-                    ContentUnavailableView("No job selected", systemImage: "clock", description: Text("Pick a job in the sidebar."))
+                    Text("Pick a job in the sidebar.")
+                        .foregroundStyle(Theme.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.surface)
         }
-        .frame(minWidth: 900, minHeight: 560)
-        .alert(
-            Text("Delete “\(model.deleteCandidate?.job.name ?? "")”?"),
-            isPresented: Binding(get: { model.deleteCandidate != nil }, set: { if !$0 { model.deleteCandidate = nil } }),
-            presenting: model.deleteCandidate
-        ) { entry in
-            Button("Delete job", role: .destructive) { model.delete(entry) }
-            Button("Cancel", role: .cancel) {}
-        } message: { entry in
-            Text("This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched."
-                + (model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""))
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.text)
+        .overlay {
+            if let entry = model.deleteCandidate {
+                DialogCard(
+                    title: "Delete “\(entry.job.name)”?",
+                    message: "This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched."
+                        + (model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""),
+                    cancel: { model.deleteCandidate = nil }
+                ) {
+                    Button("Cancel") { model.deleteCandidate = nil }
+                        .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                        .keyboardShortcut(.cancelAction)
+                    Button("Delete job") {
+                        model.deleteCandidate = nil
+                        model.delete(entry)
+                    }
+                    .buttonStyle(FilledButtonStyle(color: Theme.failFill))
+                }
+            } else if let message = model.alertMessage {
+                DialogCard(title: "Scheduler", message: message, cancel: { model.alertMessage = nil }) {
+                    Button("OK") { model.alertMessage = nil }
+                        .buttonStyle(FilledButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
         }
-        .alert(
-            "Scheduler",
-            isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })
-        ) {
-            Button("OK") {}
-        } message: {
-            Text(model.alertMessage ?? "")
-        }
+        .ignoresSafeArea()
+        .frame(minWidth: 860, minHeight: 600)
+        .background(WindowChrome())
     }
 }
 
@@ -48,14 +62,20 @@ struct NoJobs: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ContentUnavailableView {
-            Label("No jobs yet", systemImage: "clock.badge.checkmark")
-        } description: {
+        VStack(spacing: 12) {
+            Text("No jobs yet")
+                .font(.system(size: 20, weight: .bold))
+                .tracking(-0.2)
+                .line(20)
             Text("Add a job to run a script at a set time or every few minutes.")
-        } actions: {
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+                .paragraph()
+                .frame(maxWidth: 320)
             Button("New job") { model.newJob() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(FilledButtonStyle())
         }
+        .padding(24)
     }
 }
 
@@ -63,44 +83,83 @@ struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        List(selection: $model.selection) {
-            Section("Jobs") {
-                ForEach(model.engine.jobs.entries) { entry in
-                    JobRow(entry: entry, status: model.engine.status(of: entry.id))
-                        .tag(entry.id)
-                        .contextMenu { JobMenuItems(model: model, entry: entry) }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Divider()
+        let entries = model.engine.jobs.entries
+        VStack(alignment: .leading, spacing: 0) {
+            // Room for the window's close, minimise and zoom buttons.
+            Color.clear.frame(height: 36)
+
+            HStack {
+                Text("JOBS")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.44)
+                    .foregroundStyle(Theme.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
                 Button {
                     model.newJob()
                 } label: {
-                    Label("New job", systemImage: "plus")
+                    Glyph(.plus)
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 24, height: 24)
+                        .contentShape(RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(.borderless)
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                Toggle("Show menu bar icon", isOn: Bindable(model.settings).showMenuBarIcon)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .help("Show Scheduler in the menu bar, for a quick look at every job")
+                .buttonStyle(.plain)
+                .accessibilityLabel("New job")
+                .help("New job")
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(entries) { entry in
+                        JobRow(
+                            entry: entry, status: model.engine.status(of: entry.id),
+                            selected: entry.id == model.selection
+                        ) {
+                            model.selection = entry.id
+                        }
+                        .contextMenu { JobMenuItems(model: model, entry: entry) }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 16)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                guard let index = entries.firstIndex(where: { $0.id == model.selection }) else { return }
+                switch direction {
+                case .up where index > 0: model.selection = entries[index - 1].id
+                case .down where index < entries.count - 1: model.selection = entries[index + 1].id
+                default: break
+                }
+            }
+
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+            HStack(spacing: 12) {
+                Text("Show menu bar icon")
+                Spacer()
+                Switch(label: "Show menu bar icon", isOn: Bindable(model.settings).showMenuBarIcon)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .help("Show Scheduler in the menu bar, for a quick look at every job")
         }
+        .background(Theme.sidebar)
     }
 }
 
 struct JobRow: View {
     let entry: JobEntry
     let status: JobStatus
+    let selected: Bool
+    let select: () -> Void
+
+    @State private var hovering = false
 
     private var subtitle: String {
         if entry.error != nil, !entry.hasValidSettings { return "Cannot run until the file is fixed" }
@@ -109,24 +168,43 @@ struct JobRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            StatusDot(status: status)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.job.name)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        Button(action: select) {
+            HStack(spacing: 10) {
+                StatusDot(status: status)
+                    .padding(.bottom, 1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(entry.job.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .line()
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                        .line(12)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !status.badge.isEmpty {
+                    Text(status.badge)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(status.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
-            Spacer(minLength: 4)
-            if !status.badge.isEmpty {
-                Badge(text: status.badge, color: status.color)
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                selected ? Theme.selection : hovering ? Theme.selection.opacity(0.45) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
-        .padding(.vertical, 2)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(entry.job.name), \(subtitle), \(status.spoken)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

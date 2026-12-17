@@ -18,8 +18,22 @@ enum Walkthrough {
         return !(environment["SCHEDULER_WALKTHROUGH"] ?? "").isEmpty && !(environment["SCHEDULER_HOME"] ?? "").isEmpty
     }
 
+    /// `SCHEDULER_GALLERY=<output folder>` (with `SCHEDULER_HOME`) fills the app with the design's sample
+    /// jobs and saves a picture of each screen the design shows, for comparing the two side by side.
+    static var galleryOutput: String? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let output = environment["SCHEDULER_GALLERY"], !output.isEmpty, !(environment["SCHEDULER_HOME"] ?? "").isEmpty else { return nil }
+        return output
+    }
+
     /// Writes the sample jobs. Call before the engine loads.
     static func prepare(model: AppModel) {
+        if let output = galleryOutput {
+            let run = Run(model: model, output: URL(fileURLWithPath: output, isDirectory: true))
+            run.writeGallery()
+            current = run
+            return
+        }
         guard isRequested, let output = ProcessInfo.processInfo.environment["SCHEDULER_WALKTHROUGH"] else { return }
         let run = Run(model: model, output: URL(fileURLWithPath: output, isDirectory: true))
         run.writeSamples()
@@ -29,7 +43,11 @@ enum Walkthrough {
     static func runIfRequested(model: AppModel, delegate: AppDelegate) {
         guard let run = current else { return }
         Task { @MainActor in
-            await run.main()
+            if galleryOutput != nil {
+                await run.gallery()
+            } else {
+                await run.main()
+            }
             run.finish()
             delegate.quitWithoutAsking = true
             NSApp.terminate(nil)
@@ -109,6 +127,252 @@ enum Walkthrough {
             write("jobs/slow-backup.yaml", "name: Back up documents\nrun: \(scripts)/slow-backup.sh\nat: \"02:00\"\n")
             write("jobs/renew-certs.yaml", "name: Renew certificates\nrun: \(scripts)/renew-certs.sh\nat: \"09:30\"\ndays: [mon]\nenabled: false\n")
             write("jobs/heartbeat.yaml", "name: Heartbeat\nrun: \(scripts)/heartbeat.py\nevery: 1m\n")
+        }
+
+        // MARK: Gallery
+
+        func writeGallery() {
+            let scripts = Job.abbreviate(home.appendingPathComponent("scripts"))
+            write("scripts/backup-photos.sh", """
+            #!/bin/bash
+            # Copy new photos to the archive disk and record a snapshot.
+            echo "Mounting /Volumes/Archive… done"
+            echo "rsync: 1,284 files checked, 24 to copy (268 MB)"
+            for i in $(seq 4801 4824); do
+              echo "copied 2026-12-16/IMG_$i.HEIC"
+              sleep 0.35
+            done
+            echo "Verifying checksums… ok"
+            echo "Snapshot $(date +%F) written"
+
+            """, executable: true)
+            write("scripts/check-disk.sh", """
+            #!/bin/bash
+            # Warn when any volume is above the threshold.
+            set -euo pipefail
+
+            THRESHOLD=85
+            VOLUMES="/dev/disk3s1 /dev/disk5s2"
+
+            df -H $VOLUMES
+            worst=$(df $VOLUMES | tail -n +2 | tr -s " " | cut -d " " -f 5 \\
+              | tr -d "%" | sort -n | tail -n 1)
+
+            if [ "$worst" -ge "$THRESHOLD" ]; then
+              echo "WARNING: a volume is at ${worst}%"
+              exit 1
+            fi
+            echo "OK: all volumes under the ${THRESHOLD}% threshold"
+
+            """, executable: true)
+            write("scripts/renew-certs.sh", """
+            #!/bin/bash
+            # Renew any certificate that expires within 21 days.
+            set -euo pipefail
+
+            DOMAINS="example.test files.example.test api.example.test"
+
+            echo "Checking 3 certificates…"
+            for domain in $DOMAINS; do
+                days=$(cert-days-left "$domain")
+                if [ "$days" -gt 21 ]; then
+                    echo "$domain: valid for $days days, skipping"
+                else
+                    echo "$domain: renewing…"
+                    renew-cert "$domain"
+                    echo "$domain: renewed, valid for 90 days"
+                fi
+            done
+            reload-web-server
+            echo "Reloaded web server"
+
+            """, executable: true)
+            write("scripts/pull-repos.sh", "#!/bin/bash\necho \"Fetching 6 repositories…\"\necho \"All up to date\"\n", executable: true)
+            write("scripts/rotate-logs.sh", "#!/bin/bash\necho \"Compressing 4 log files…\"\necho \"Removed 2 archives older than 30 days\"\necho \"Done\"\n", executable: true)
+
+            write("jobs/backup-photos.yaml", "name: Backup photos\nrun: \(scripts)/backup-photos.sh\nat: \"02:00\"\n")
+            write("jobs/check-disk.yaml", "name: Check disk space\nrun: \(scripts)/check-disk.sh\nevery: 15m\n")
+            write("jobs/renew-certs.yaml", "name: Renew certificates\nrun: \(scripts)/renew-certs.sh\nat: \"09:30\"\ndays: [mon]\n")
+            write("jobs/pull-repos.yaml", "name: Pull repositories\nrun: \(scripts)/pull-repos.sh\nevery: 30m\n")
+            write("jobs/rotate-logs.yaml", "name: Rotate logs\nrun: \(scripts)/rotate-logs.sh\nat: \"23:45\"\nenabled: false\n")
+
+            // Five earlier runs of each job, as the design shows them.
+            let store = RunStore(root: model.engine.runs.root)
+            let calendar = Calendar.current
+            let now = Date()
+            func add(_ job: String, _ start: Date, _ seconds: Double, _ output: String, failed: Bool = false) {
+                let run = store.begin(jobID: job, trigger: .schedule, at: start)
+                store.append(run.id, text: output)
+                store.finish(run.id, status: failed ? .failed : .succeeded, exitCode: failed ? 1 : 0, signal: nil, at: start.addingTimeInterval(seconds))
+            }
+            func lastSlots(every minutes: Int, count: Int) -> [Date] {
+                let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+                let floored = calendar.date(from: parts)!.addingTimeInterval(-Double((parts.minute ?? 0) % minutes) * 60)
+                return (0..<count).map { floored.addingTimeInterval(-Double($0 * minutes) * 60) }.reversed()
+            }
+            func lastDays(hour: Int, minute: Int, count: Int, weekday: Int? = nil) -> [Date] {
+                var found: [Date] = []
+                var day = now
+                while found.count < count {
+                    if let at = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day), at < now,
+                       weekday == nil || calendar.component(.weekday, from: at) == weekday {
+                        found.append(at)
+                    }
+                    day = calendar.date(byAdding: .day, value: -1, to: day)!
+                }
+                return found.reversed()
+            }
+            let photos = (4801...4824).map { "copied 2026-12-16/IMG_\($0).HEIC" }.joined(separator: "\n")
+            for start in lastDays(hour: 2, minute: 0, count: 5) {
+                add("backup-photos", start, 252, "Mounting /Volumes/Archive… done\nrsync: 1,284 files checked, 24 to copy (268 MB)\n\(photos)\nVerifying checksums… ok\nSnapshot 2026-12-17 written\n")
+            }
+            for start in lastSlots(every: 15, count: 5) {
+                add("check-disk", start, 0.4, "Filesystem      Size   Used  Avail  Use%\n/dev/disk3s1   460Gi  312Gi  148Gi   68%\n/dev/disk5s2   1.8Ti  1.1Ti  700Gi   61%\nOK: all volumes under the 85% threshold\n")
+            }
+            let mondays = lastDays(hour: 9, minute: 30, count: 4, weekday: 2)
+            for (index, start) in mondays.enumerated() {
+                if index == mondays.count - 1 {
+                    add("renew-certs", start, 31.2, "Checking 3 certificates…\nexample.test: valid for 61 days, skipping\nfiles.example.test: valid for 44 days, skipping\napi.example.test: renewing…\nerror: challenge failed: connection timed out\n", failed: true)
+                } else {
+                    add("renew-certs", start, 2.8, "Checking 3 certificates…\nexample.test: valid for 68 days, skipping\nfiles.example.test: valid for 51 days, skipping\napi.example.test: valid for 30 days, skipping\nReloaded web server\n")
+                }
+            }
+            for start in lastSlots(every: 30, count: 5) {
+                add("pull-repos", start, 6.3, "Fetching 6 repositories…\nAll up to date\n")
+            }
+            for start in lastDays(hour: 23, minute: 45, count: 5) {
+                add("rotate-logs", start, 1.1, "Compressing 4 log files…\nRemoved 2 archives older than 30 days\nDone\n")
+            }
+        }
+
+        func gallery() async {
+            let engine = model.engine
+            await until(10) { self.window != nil }
+            guard let window else {
+                check("the main window opened", false, NSApp.windows.map { "\(type(of: $0)) visible=\($0.isVisible) mask=\($0.styleMask.rawValue) title=\($0.title)" }.joined(separator: "; "))
+                return
+            }
+            main = window
+            // The design's window is 1020 by 790.
+            window.setFrame(NSRect(x: 60, y: 60, width: 1020, height: 790), display: true)
+            window.makeKeyAndOrderFront(nil)
+
+            model.selection = "check-disk"
+            model.tab = .runs
+            await picture("01-runs")
+            model.tab = .output
+            await picture("02-output")
+            model.tab = .configuration
+            await picture("03-configuration-every")
+            model.selection = "renew-certs"
+            await picture("04-configuration-at")
+
+            // A file with a mistake in it.
+            let good = fileText("check-disk")
+            write("jobs/check-disk.yaml", good.replacingOccurrences(of: "every:", with: "evry:"))
+            await until { self.entry("check-disk")?.error != nil }
+            model.selection = "check-disk"
+            await picture("05-file-error")
+            model.tab = .runs
+            await picture("06-file-error-runs")
+            model.restoreLastValid("check-disk")
+            await until { self.entry("check-disk")?.error == nil }
+
+            // The delete question.
+            model.selection = "rotate-logs"
+            model.tab = .configuration
+            model.deleteCandidate = entry("rotate-logs")
+            await picture("07-delete")
+            model.deleteCandidate = nil
+
+            // A run in progress.
+            model.selection = "backup-photos"
+            model.tab = .runs
+            model.runNow("backup-photos")
+            await until(12) { engine.runs.latest("backup-photos").map { engine.runs.output(of: $0).contains("IMG_4812") } ?? false }
+            await picture("08-live")
+            model.tab = .output
+            await picture("09-live-output")
+            await popoverPicture("10-popover-live")
+            model.stop("backup-photos")
+            await until(8) { !engine.isRunning("backup-photos") }
+            model.tab = .runs
+            await picture("11-stopped")
+
+            // The script editor.
+            model.selection = "renew-certs"
+            model.tab = .script
+            await until { self.model.currentDocument != nil }
+            await picture("12-script")
+            if let document = model.currentDocument {
+                let saved = document.text
+                document.text = saved.replacingOccurrences(of: "within 21 days", with: "within 30 days")
+                await picture("13-script-edited")
+                write("scripts/renew-certs.sh", saved + "# changed by another app\n", executable: true)
+                await until { document.conflict == .changedOnDisk }
+                await picture("14-script-changed-on-disk")
+                document.useDiskVersion()
+                write("scripts/renew-certs.sh", saved, executable: true)
+                await until { document.text == saved }
+                model.settings.editorAppearance = .dark
+                model.showEditorSettings = true
+                await picture("15-editor-settings")
+                model.showEditorSettings = false
+                model.settings.editorShowsLineNumbers = false
+                model.settings.editorWrapsLines = true
+                await picture("16-editor-dark-no-numbers")
+                model.settings.editorShowsLineNumbers = true
+                model.settings.editorWrapsLines = false
+                model.settings.editorAppearance = .system
+            }
+            await popoverPicture("17-popover")
+
+            // The same screens in the dark appearance.
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            model.selection = "check-disk"
+            model.tab = .runs
+            await picture("18-dark-runs")
+            model.tab = .configuration
+            await picture("19-dark-configuration")
+            model.selection = "renew-certs"
+            model.tab = .script
+            await picture("20-dark-script")
+            model.deleteCandidate = entry("renew-certs")
+            await picture("21-dark-delete")
+            model.deleteCandidate = nil
+            await popoverPicture("22-dark-popover")
+            NSApp.appearance = nil
+
+            // No jobs at all.
+            for id in engine.jobs.entries.map(\.id) {
+                try? FileManager.default.removeItem(at: engine.jobs.fileURL(for: id))
+            }
+            await until { engine.jobs.entries.isEmpty }
+            await picture("23-no-jobs")
+            window.close()
+        }
+
+        /// Opens the menu bar popover the way a click does and takes its picture.
+        func popoverPicture(_ name: String) async {
+            await until { !self.menuBarButtons.isEmpty }
+            // The popover's window is kept and shown again, so only count the windows visible now.
+            let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+            menuBarButtons.first?.performClick(nil)
+            var popover: NSWindow?
+            await until(4) {
+                popover = NSApp.windows.first { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+                return popover != nil
+            }
+            guard let popover else {
+                check("picture \(name)", false, "the popover did not open")
+                return
+            }
+            await picture(name, of: popover)
+            // A second click closes it, and leaves the icon ready to open it again.
+            menuBarButtons.first?.performClick(nil)
+            await until(2) { !popover.isVisible }
+            if popover.isVisible { popover.close() }
+            await pause(0.3)
         }
 
         // MARK: Helpers
@@ -293,6 +557,27 @@ enum Walkthrough {
             check("a schedule change is written to the YAML file", fileText("check-disk").hasSuffix("at: \"09:30\"\ndays: [mon, wed]\n"), fileText("check-disk"))
             check("and reschedules the job", engine.scheduler.nextRuns["check-disk"].map { Calendar.current.component(.minute, from: $0) == 30 } ?? false)
             await picture("10-configuration-at")
+
+            // The time field: a new time in the control reaches the file once typing pauses.
+            await pause(0.3)
+            if let picker = find(main?.contentView, { $0 is NSDatePicker }) as? NSDatePicker {
+                var zone = Calendar(identifier: .gregorian)
+                zone.timeZone = picker.timeZone ?? .current
+                let shown = zone.dateComponents([.hour, .minute], from: picker.dateValue)
+                check("the time field shows the job's time", shown.hour == 9 && shown.minute == 30, "\(shown)")
+                picker.dateValue = zone.date(bySettingHour: 14, minute: 5, second: 0, of: picker.dateValue) ?? picker.dateValue
+                picker.sendAction(picker.action, to: picker.target)
+                check("a time being typed is not written at once", fileText("check-disk").contains("at: \"09:30\""), fileText("check-disk"))
+                await until(3) { self.fileText("check-disk").contains("at: \"14:05\"") }
+                check("a new time in the time field is written to the YAML file", fileText("check-disk").hasSuffix("at: \"14:05\"\ndays: [mon, wed]\n"), fileText("check-disk"))
+                write("jobs/check-disk.yaml", fileText("check-disk").replacingOccurrences(of: "14:05", with: "09:30"))
+                await until { self.entry("check-disk")?.fileText.contains("09:30") == true }
+                await pause(0.3)
+                let back = zone.dateComponents([.hour, .minute], from: picker.dateValue)
+                check("a time changed in the file shows in the time field", back.hour == 9 && back.minute == 30, "\(back)")
+            } else {
+                check("the time field was found", false)
+            }
 
             // The file edited in another app.
             let scripts = home.appendingPathComponent("scripts").path
@@ -499,15 +784,15 @@ enum Walkthrough {
             model.selection = "check-disk"
             model.tab = .script
             await pause(0.4)
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let size = model.settings.editorFontSize
             model.showEditorSettings = true
-            var panel: NSWindow?
-            await until(4) {
-                panel = NSApp.windows.first { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
-                return panel != nil
-            }
-            check("the gear opens the editor settings panel", panel != nil)
-            if let panel { await picture("22-editor-settings-panel", of: panel) }
+            await picture("22-editor-settings-panel")
+            // A setting changed from the card reaches the editor.
+            model.settings.editorFontSize = size == 15 ? 14 : 15
+            await pause(0.4)
+            let editorFont = (find(main?.contentView, { ($0 as? NSTextView)?.isEditable == true }) as? NSTextView)?.font?.pointSize
+            check("a font size picked in the editor settings reaches the editor", editorFont == model.settings.editorFontSize, "\(String(describing: editorFont))")
+            model.settings.editorFontSize = size
             model.showEditorSettings = false
             await pause(0.4)
 

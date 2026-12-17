@@ -4,11 +4,10 @@ import SwiftUI
 extension JobStatus {
     var color: Color {
         switch self {
-        case .running: .blue
-        case .succeeded: .green
-        case .failed: .red
-        case .stopped, .fileError: .orange
-        case .paused, .new: .secondary
+        case .running: Theme.run
+        case .succeeded: Theme.ok
+        case .failed, .fileError: Theme.fail
+        case .stopped, .paused, .new: Theme.secondary
         }
     }
 
@@ -31,7 +30,7 @@ extension JobStatus {
 extension RunStatus {
     var label: String {
         switch self {
-        case .running: "Running"
+        case .running: "Running…"
         case .succeeded: "Succeeded"
         case .failed: "Failed"
         case .stopped: "Stopped"
@@ -40,59 +39,48 @@ extension RunStatus {
 
     var color: Color {
         switch self {
-        case .running: .blue
-        case .succeeded: .green
-        case .failed: .red
-        case .stopped: .orange
+        case .running: Theme.run
+        case .succeeded: Theme.ok
+        case .failed: Theme.fail
+        case .stopped: Theme.secondary
         }
     }
 }
 
 extension RunRecord {
-    /// "Failed (exit 3)" where the detail helps.
-    var resultText: String {
+    var triggerText: String { trigger == .manual ? "Manual" : "Schedule" }
+
+    /// The last line under a finished run's output: "exit 0 · 0.4s".
+    var footer: String? {
+        let time = duration.map { " · \(ScheduleText.duration($0))" } ?? ""
         switch status {
+        case .running: return nil
+        case .stopped: return "stopped\(time)"
+        case .succeeded: return "exit \(exitCode ?? 0)\(time)"
         case .failed:
-            if let exitCode, exitCode != 0 { return "Failed (exit \(exitCode))" }
-            if let signal { return "Failed (signal \(signal))" }
-            return "Failed"
-        default:
-            return status.label
+            if let exitCode { return "exit \(exitCode)\(time)" }
+            if let signal { return "ended by signal \(signal)\(time)" }
+            return "did not start"
         }
     }
 
-    var triggerText: String { trigger == .manual ? "Manual" : "Schedule" }
+    /// What the output panel shows: the command, what it printed, and how it ended.
+    func transcript(command: String, output: String) -> String {
+        var text = "$ \(command)\n\(output)"
+        guard let footer else { return text }
+        if !output.isEmpty, !output.hasSuffix("\n") { text += "\n" }
+        return text + footer
+    }
 }
 
 struct StatusDot: View {
     let status: JobStatus
 
     var body: some View {
-        Group {
-            if status == .paused || status == .new {
-                // Nothing to report yet: an empty ring.
-                Circle().strokeBorder(Color.secondary, lineWidth: 1.5)
-            } else {
-                Circle().fill(status.color)
-            }
-        }
-        .frame(width: 9, height: 9)
-        .accessibilityHidden(true)
-    }
-}
-
-/// A small pill: "Live", "Paused", "File error".
-struct Badge: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(color.opacity(0.14), in: Capsule())
+        Circle()
+            .fill(status.color)
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
     }
 }
 

@@ -159,6 +159,10 @@ final class FakeClock: SchedulerClock {
         #expect(ScheduleText.next(date("2026-12-17 23:45:00"), now: now, calendar: calendar) == "today at 23:45")
         #expect(ScheduleText.next(date("2026-12-18 02:00:00"), now: now, calendar: calendar) == "tomorrow at 02:00")
         #expect(ScheduleText.next(date("2026-12-21 09:30:00"), now: now, calendar: calendar) == "Mon 21 Dec at 09:30")
+        #expect(ScheduleText.nextShort(date("2026-12-17 14:45:00"), now: now, calendar: calendar) == "in 6 min")
+        #expect(ScheduleText.nextShort(date("2026-12-17 23:45:00"), now: now, calendar: calendar) == "today 23:45")
+        #expect(ScheduleText.nextShort(date("2026-12-18 02:00:00"), now: now, calendar: calendar) == "tomorrow 02:00")
+        #expect(ScheduleText.nextShort(date("2026-12-21 09:30:00"), now: now, calendar: calendar) == "Mon 21 Dec")
     }
 
     @Test func startedPhrases() {

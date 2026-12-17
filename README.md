@@ -69,7 +69,7 @@ If another app changes the script while you have unsaved edits, a banner offers
 edits the new version simply loads. If the file is deleted, Save puts it back.
 
 Font size, tab width, appearance, line wrapping, line numbers and the external editor used by
-"Open in editor" are under the gear on the Script tab and in Settings (⌘,).
+"Open in editor" are behind the settings button on the Script tab and in Settings (⌘,).
 
 ## Keyboard
 
@@ -131,6 +131,10 @@ showing the menu bar icon, and a scheduled run with the window closed. It writes
 and pictures of the window to `build/walkthrough/`. `make walkthrough-quick` skips the wait of up
 to a minute for the scheduled run. The walkthrough calls the same functions the buttons call; it
 does not click the buttons themselves. It exists only in debug builds.
+
+`make gallery` is the same idea for the look of the app: it fills a throwaway folder
+(`build/gallery-home`) with the design's sample jobs and saves a picture of each screen, in the
+light and the dark appearance, to `build/gallery/`, for holding beside the design.
 
 ## Not included
 

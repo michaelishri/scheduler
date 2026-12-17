@@ -2,32 +2,27 @@ import AppKit
 import SchedulerCore
 import SwiftUI
 
-/// Colours for the editor. Each adapts to light and dark by itself.
+/// Colours for the editor, from the design: a light and a dark palette. Each adapts by itself.
 enum EditorTheme {
-    private static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
-        func color(_ hex: UInt32) -> NSColor {
-            NSColor(
-                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255, alpha: 1
-            )
-        }
-        return NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(dark) : color(light)
-        }
-    }
+    static let background = Theme.nsColor(0xFAFAFB, 0x1D1D1F)
+    static let text = Theme.nsColor(0x1D1D1F, 0xF5F5F7)
+    static let gutterText = Theme.nsColor(0x5A5A60, 0xA1A1A6)
+    private static let comment = Theme.nsColor(0x5A5A60, 0xA1A1A6)
+    private static let string = Theme.nsColor(0x1A7F37, 0x8DDB8C)
+    private static let keyword = Theme.nsColor(0x7B2FA6, 0xC9A5F7)
+    private static let variable = Theme.nsColor(0x9A5200, 0xF0B866)
 
-    static let background = dynamic(light: 0xFFFFFF, dark: 0x1E1F22)
-    static let text = dynamic(light: 0x1F2328, dark: 0xE6E8EB)
-    static let gutterText = dynamic(light: 0x8C959F, dark: 0x6E7681)
-    static let gutterLine = dynamic(light: 0xE4E6E9, dark: 0x303236)
+    /// The space each line takes, as a multiple of the font size.
+    static let lineSpacing: CGFloat = 1.7
 
     static func color(_ kind: Highlighter.Kind) -> NSColor {
         switch kind {
-        case .comment: dynamic(light: 0x6E7781, dark: 0x8B949E)
-        case .string: dynamic(light: 0x0A3069, dark: 0xA5D6FF)
-        case .keyword: dynamic(light: 0xCF222E, dark: 0xFF7B72)
-        case .number: dynamic(light: 0x0550AE, dark: 0x79C0FF)
-        case .variable: dynamic(light: 0x953800, dark: 0xFFA657)
+        case .comment: comment
+        case .string: string
+        case .keyword: keyword
+        case .variable: variable
+        // The design leaves numbers in the text colour.
+        case .number: text
         }
     }
 }
@@ -92,6 +87,11 @@ struct CodeEditor: NSViewRepresentable {
             self.text = text
         }
 
+        func textViewDidChangeSelection(_ notification: Notification) {
+            // The empty last line gets its number while the insertion point is on it.
+            view?.gutter.needsDisplay = true
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isReplacing, let view else { return }
             text.wrappedValue = view.textView.string
@@ -143,6 +143,7 @@ final class EditorView: NSView {
     let scrollView = NSScrollView()
     let textView: EditorTextView
     let gutter = LineNumberGutter()
+    private let pitch = LinePitch(pitch: 20, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
 
     private var fontSize: Double = 0
     private var tabWidth = 0
@@ -153,6 +154,7 @@ final class EditorView: NSView {
         // TextKit 1, built by hand: its layout manager is what the line-number gutter reads.
         let storage = NSTextStorage()
         let layoutManager = NSLayoutManager()
+        layoutManager.delegate = pitch
         storage.addLayoutManager(layoutManager)
         let container = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         layoutManager.addTextContainer(container)
@@ -173,7 +175,8 @@ final class EditorView: NSView {
         textView.isAutomaticLinkDetectionEnabled = false
         textView.isAutomaticDataDetectionEnabled = false
         textView.smartInsertDeleteEnabled = false
-        textView.textContainerInset = NSSize(width: 6, height: 8)
+        // 14 pt of padding inside the card's 1 pt border.
+        textView.textContainerInset = NSSize(width: 11, height: 15)
         textView.backgroundColor = EditorTheme.background
         textView.insertionPointColor = EditorTheme.text
         textView.minSize = .zero
@@ -201,8 +204,9 @@ final class EditorView: NSView {
 
     override func layout() {
         super.layout()
-        let width = showsLineNumbers ? gutter.width(forLineCount: lineCount) : 0
-        gutter.isHidden = !showsLineNumbers
+        // Without numbers the gutter stays as a thin margin, so the text keeps a little air on its left.
+        let width = showsLineNumbers ? gutter.width(forLineCount: lineCount) : 2
+        gutter.showsNumbers = showsLineNumbers
         gutter.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         scrollView.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
     }
@@ -221,9 +225,14 @@ final class EditorView: NSView {
 
     private var attributes: [NSAttributedString.Key: Any] {
         let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        // `pitch` sets each line's exact height and where its text sits.
+        pitch.pitch = CGFloat(fontSize) * EditorTheme.lineSpacing
+        pitch.font = font
         let paragraph = NSMutableParagraphStyle()
         paragraph.tabStops = []
         paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(max(tabWidth, 1))
+        paragraph.minimumLineHeight = pitch.wholeLine
+        paragraph.maximumLineHeight = pitch.wholeLine
         return [.font: font, .foregroundColor: EditorTheme.text, .paragraphStyle: paragraph]
     }
 
@@ -239,7 +248,7 @@ final class EditorView: NSView {
         if let storage = textView.textStorage {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         }
-        gutter.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, fontSize - 1), weight: .regular)
+        gutter.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         needsLayout = true
         return true
     }
@@ -285,23 +294,22 @@ final class EditorView: NSView {
 /// Line numbers, drawn to match the lines the text view is showing.
 final class LineNumberGutter: NSView {
     weak var textView: NSTextView?
-    var font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular) { didSet { needsDisplay = true } }
+    var font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) { didSet { needsDisplay = true } }
+    var showsNumbers = true { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
 
     func width(forLineCount count: Int) -> CGFloat {
-        let digits = max(2, String(count).count)
+        // Numbers end 36 pt inside the card's border, as in the design; longer files widen the column.
         let digit = ("8" as NSString).size(withAttributes: [.font: font]).width
-        return ceil(digit * CGFloat(digits)) + 18
+        return max(37, ceil(digit * CGFloat(String(count).count)) + 13)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         EditorTheme.background.setFill()
         bounds.fill()
-        EditorTheme.gutterLine.setFill()
-        NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
 
-        guard let textView, let layoutManager = textView.layoutManager, let container = textView.textContainer,
+        guard showsNumbers, let textView, let layoutManager = textView.layoutManager, let container = textView.textContainer,
               let clip = textView.enclosingScrollView?.contentView else { return }
         let source = textView.string as NSString
         let visible = clip.bounds
@@ -312,7 +320,7 @@ final class LineNumberGutter: NSView {
             let label = String(number) as NSString
             let size = label.size(withAttributes: attributes)
             let y = lineRect.minY + top - visible.minY + (lineRect.height - size.height) / 2
-            label.draw(at: NSPoint(x: bounds.maxX - 9 - size.width, y: y), withAttributes: attributes)
+            label.draw(at: NSPoint(x: bounds.maxX - size.width, y: y), withAttributes: attributes)
         }
 
         if source.length > 0 {
@@ -331,8 +339,10 @@ final class LineNumberGutter: NSView {
             }
         }
         // The empty line after a final line break (or an empty file) has no characters of its own.
+        // It is numbered only while the insertion point is on it, so a finished file shows its own lines.
         let extra = layoutManager.extraLineFragmentRect
-        if extra.height > 0, extra.minY + top <= visible.maxY, extra.maxY + top >= visible.minY {
+        let caretOnIt = textView.window?.firstResponder === textView && textView.selectedRange().location == source.length
+        if extra.height > 0, source.length == 0 || caretOnIt, extra.minY + top <= visible.maxY, extra.maxY + top >= visible.minY {
             var number = 1
             source.enumerateSubstrings(in: NSRange(location: 0, length: source.length), options: [.byLines, .substringNotRequired]) { _, _, _, _ in number += 1 }
             drawNumber(number, lineRect: extra)

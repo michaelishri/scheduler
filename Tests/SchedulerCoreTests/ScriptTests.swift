@@ -173,14 +173,14 @@ import Testing
     @Test func shell() {
         #expect(kinds("# note\nif [ \"$used\" -ge 90 ]; then\n  echo 'done $x' # tail\nfi\n", .shell) == [
             "comment:# note", "keyword:if", "string:\"", "variable:$used", "string:\"", "number:90", "keyword:then",
-            "string:'done $x'", "comment:# tail", "keyword:fi",
+            "keyword:echo", "string:'done $x'", "comment:# tail", "keyword:fi",
         ])
         // "#" inside a word or after "$" is not a comment.
-        #expect(kinds("echo $# ${#list[@]} a#b\n", .shell) == ["variable:$#", "variable:${#list[@]}"])
+        #expect(kinds("echo $# ${#list[@]} a#b\n", .shell) == ["keyword:echo", "variable:$#", "variable:${#list[@]}"])
         // Keywords only count as whole words in command position.
         #expect(kinds("x=$(date) for=1 ./do --done\n", .shell) == ["number:1"])
-        #expect(kinds("echo \"cost: 5$ ok\"\n", .shell) == ["string:\"cost: 5", "string:$ ok\""])
-        #expect(kinds("echo \"${HOME}/bin\" $1 $?\n", .shell) == ["string:\"", "variable:${HOME}", "string:/bin\"", "variable:$1", "variable:$?"])
+        #expect(kinds("echo \"cost: 5$ ok\"\n", .shell) == ["keyword:echo", "string:\"cost: 5", "string:$ ok\""])
+        #expect(kinds("echo \"${HOME}/bin\" $1 $?\n", .shell) == ["keyword:echo", "string:\"", "variable:${HOME}", "string:/bin\"", "variable:$1", "variable:$?"])
     }
 
     @Test func python() {
@@ -203,7 +203,7 @@ import Testing
     @Test func rangesCountUTF16UnitsSoTheyLineUpAfterEmoji() {
         let text = "echo '😀' # ✓\n"
         let tokens = Highlighter.tokens(in: text, language: .shell)
-        #expect(tokens.map { (text as NSString).substring(with: $0.range) } == ["'😀'", "# ✓"])
+        #expect(tokens.map { (text as NSString).substring(with: $0.range) } == ["echo", "'😀'", "# ✓"])
     }
 
     @Test func plainTextHasNoTokens() {
