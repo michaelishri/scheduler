@@ -1,0 +1,240 @@
+import Foundation
+import Observation
+
+public enum RunTrigger: String, Codable, Sendable {
+    case schedule, manual
+}
+
+public enum RunStatus: String, Codable, Sendable {
+    case running, succeeded, failed, stopped
+}
+
+/// One run of a job.
+public struct RunRecord: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var jobID: String
+    public var start: Date
+    public var end: Date?
+    public var trigger: RunTrigger
+    public var status: RunStatus
+    public var exitCode: Int32?
+    public var signal: Int32?
+    /// True when the output was cut off at the size limit.
+    public var truncated: Bool
+
+    public var duration: TimeInterval? { end.map { $0.timeIntervalSince(start) } }
+}
+
+/// Decodes UTF-8 that arrives in arbitrary chunks without breaking a character in two.
+struct UTF8Chunker {
+    private var pending = Data()
+
+    mutating func decode(_ data: Data) -> String {
+        pending.append(data)
+        let bytes = [UInt8](pending)
+        var cut = bytes.count
+        // Walk back over at most one unfinished character at the end.
+        var index = bytes.count - 1
+        var trailing = 0
+        while index >= 0, trailing < 4 {
+            let byte = bytes[index]
+            if byte & 0xC0 == 0x80 {
+                trailing += 1
+                index -= 1
+                continue
+            }
+            let needed = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1
+            if needed > trailing + 1 { cut = index }
+            break
+        }
+        pending = Data(bytes[cut...])
+        return String(decoding: bytes[..<cut], as: UTF8.self)
+    }
+
+    mutating func flush() -> String {
+        defer { pending = Data() }
+        return String(decoding: pending, as: UTF8.self)
+    }
+}
+
+/// Run history and output. Each run is a small JSON file plus a log file under `root/<job id>/`.
+@MainActor
+@Observable
+public final class RunStore {
+    /// Runs by job id, newest first.
+    public private(set) var runs: [String: [RunRecord]] = [:]
+    /// The output so far of runs that are still going, by run id.
+    public private(set) var liveOutput: [String: String] = [:]
+
+    public let root: URL
+    @ObservationIgnored public var keepPerJob = 50
+    @ObservationIgnored public var outputLimit = 5 * 1024 * 1024
+
+    private struct OpenRun {
+        var jobID: String
+        var handle: FileHandle?
+        var written = 0
+        var chunker = UTF8Chunker()
+        var truncated = false
+    }
+
+    @ObservationIgnored private var open: [String: OpenRun] = [:]
+    @ObservationIgnored private var lastRead: (id: String, text: String)?
+    @ObservationIgnored private let files = FileManager.default
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    public func latest(_ jobID: String) -> RunRecord? { runs[jobID]?.first }
+
+    public func run(_ id: String, job jobID: String) -> RunRecord? { runs[jobID]?.first { $0.id == id } }
+
+    // MARK: Loading
+
+    public func load() {
+        var loaded: [String: [RunRecord]] = [:]
+        let folders = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where folder.hasDirectoryPath {
+            let jobID = folder.lastPathComponent
+            var records: [RunRecord] = []
+            for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "json" {
+                guard let data = try? Data(contentsOf: url), var record = try? Self.decoder.decode(RunRecord.self, from: data) else { continue }
+                if record.status == .running {
+                    // The app went away while this was running.
+                    record.status = .failed
+                    save(record)
+                }
+                records.append(record)
+            }
+            if !records.isEmpty {
+                loaded[jobID] = records.sorted { ($0.start, $0.id) > ($1.start, $1.id) }
+            }
+        }
+        runs = loaded
+    }
+
+    // MARK: Recording a run
+
+    public func begin(jobID: String, trigger: RunTrigger, at start: Date) -> RunRecord {
+        let folder = self.folder(jobID)
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var id = Self.stamp(start)
+        var counter = 2
+        while runs[jobID]?.contains(where: { $0.id == id }) == true || files.fileExists(atPath: metaURL(jobID, id).path) {
+            id = "\(Self.stamp(start))-\(counter)"
+            counter += 1
+        }
+        let record = RunRecord(id: id, jobID: jobID, start: start, end: nil, trigger: trigger, status: .running, exitCode: nil, signal: nil, truncated: false)
+        files.createFile(atPath: logURL(jobID, id).path, contents: nil)
+        open[id] = OpenRun(jobID: jobID, handle: try? FileHandle(forWritingTo: logURL(jobID, id)))
+        liveOutput[id] = ""
+        runs[jobID, default: []].insert(record, at: 0)
+        save(record)
+        return record
+    }
+
+    public func append(_ runID: String, data: Data) {
+        guard var run = open[runID], !run.truncated else { return }
+        var data = data
+        let room = outputLimit - run.written
+        if data.count > room {
+            data = data.prefix(max(0, room))
+            run.truncated = true
+        }
+        run.written += data.count
+        try? run.handle?.write(contentsOf: data)
+        var text = run.chunker.decode(data)
+        if run.truncated {
+            let notice = "\n[Output cut off at \(Self.sizeText(outputLimit))]\n"
+            text += run.chunker.flush() + notice
+            try? run.handle?.write(contentsOf: Data(notice.utf8))
+        }
+        open[runID] = run
+        if !text.isEmpty { liveOutput[runID, default: ""] += text }
+    }
+
+    public func append(_ runID: String, text: String) {
+        append(runID, data: Data(text.utf8))
+    }
+
+    public func finish(_ runID: String, status: RunStatus, exitCode: Int32?, signal: Int32?, at end: Date) {
+        guard var run = open.removeValue(forKey: runID) else { return }
+        let rest = run.chunker.flush()
+        if !rest.isEmpty { liveOutput[runID, default: ""] += rest }
+        try? run.handle?.close()
+        lastRead = (runID, liveOutput[runID] ?? "")
+        liveOutput[runID] = nil
+
+        guard var list = runs[run.jobID], let index = list.firstIndex(where: { $0.id == runID }) else { return }
+        list[index].end = end
+        list[index].status = status
+        list[index].exitCode = exitCode
+        list[index].signal = signal
+        list[index].truncated = run.truncated
+        save(list[index])
+        // Keep only the newest runs.
+        for old in list.dropFirst(keepPerJob) where old.status != .running {
+            try? files.removeItem(at: metaURL(old.jobID, old.id))
+            try? files.removeItem(at: logURL(old.jobID, old.id))
+        }
+        runs[run.jobID] = Array(list.prefix(keepPerJob))
+    }
+
+    // MARK: Reading
+
+    /// The output of a run: live while it is going, from its log file afterwards.
+    public func output(of run: RunRecord) -> String {
+        if let live = liveOutput[run.id] { return live }
+        if let lastRead, lastRead.id == run.id { return lastRead.text }
+        let text = (try? Data(contentsOf: logURL(run.jobID, run.id))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        lastRead = (run.id, text)
+        return text
+    }
+
+    public func removeAll(jobID: String) {
+        try? files.removeItem(at: folder(jobID))
+        runs[jobID] = nil
+    }
+
+    // MARK: Files
+
+    private func folder(_ jobID: String) -> URL { root.appendingPathComponent(jobID, isDirectory: true) }
+    private func metaURL(_ jobID: String, _ id: String) -> URL { folder(jobID).appendingPathComponent(id + ".json") }
+    public func logURL(_ jobID: String, _ id: String) -> URL { folder(jobID).appendingPathComponent(id + ".log") }
+
+    private func save(_ record: RunRecord) {
+        guard let data = try? Self.encoder.encode(record) else { return }
+        try? files.createDirectory(at: folder(record.jobID), withIntermediateDirectories: true)
+        try? data.write(to: metaURL(record.jobID, record.id), options: .atomic)
+    }
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return decoder
+    }()
+
+    /// "20261217-143000-123" in UTC: sorts by time and is safe in a file name.
+    private static func stamp(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .nanosecond], from: date)
+        return String(
+            format: "%04d%02d%02d-%02d%02d%02d-%03d",
+            parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0,
+            (parts.nanosecond ?? 0) / 1_000_000
+        )
+    }
+
+    private static func sizeText(_ bytes: Int) -> String {
+        bytes >= 1024 * 1024 ? "\(bytes / (1024 * 1024)) MB" : bytes >= 1024 ? "\(bytes / 1024) KB" : "\(bytes) bytes"
+    }
+}
