@@ -1,12 +1,95 @@
-import SwiftUI
+import AppKit
 import SchedulerCore
+import SwiftUI
 
 @main
 struct SchedulerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel.shared
+
     var body: some Scene {
         Window("Scheduler", id: "main") {
-            Text("Scheduler")
-                .frame(minWidth: 760, minHeight: 520)
+            MainWindow()
+                .environment(model)
         }
+        .defaultSize(width: 1080, height: 700)
+        .commands { SchedulerCommands(model: model) }
+    }
+}
+
+struct SchedulerCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Job") { model.newJob() }
+                .keyboardShortcut("n")
+        }
+        CommandMenu("Job") {
+            let entry = model.selectedEntry
+            let running = entry.map { model.engine.isRunning($0.id) } ?? false
+            Button("Run Now") { entry.map { model.runNow($0.id) } }
+                .keyboardShortcut("r")
+                .disabled(entry?.hasValidSettings != true || entry?.job.scriptURL == nil || running)
+            Button("Stop") { entry.map { model.stop($0.id) } }
+                .keyboardShortcut(".")
+                .disabled(!running)
+            Divider()
+            Button(entry?.job.enabled == false ? "Resume" : "Pause") {
+                entry.map { model.setEnabled($0.id, !$0.job.enabled) }
+            }
+            .disabled(entry == nil || entry?.error != nil)
+            Button("Reveal Script in Finder") { entry.map { model.revealScript($0) } }
+                .disabled(entry == nil)
+            Divider()
+            Button("Delete Job…") { model.deleteCandidate = entry }
+                .keyboardShortcut(.delete)
+                .disabled(entry == nil)
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Set when the app should quit without asking about running jobs.
+    var quitWithoutAsking = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let model = AppModel.shared
+        #if DEBUG
+        Walkthrough.prepare(model: model)
+        #endif
+        model.start()
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemClockDidChange, object: nil)
+        center.addObserver(self, selector: #selector(clockChanged), name: .NSSystemTimeZoneDidChange, object: nil)
+        #if DEBUG
+        Walkthrough.runIfRequested(model: model, delegate: self)
+        #endif
+    }
+
+    @objc private func didWake() { AppModel.shared.engine.systemDidWake() }
+
+    @objc private func clockChanged() { AppModel.shared.engine.clockDidChange() }
+
+    /// Closing the window leaves the app, and so the schedule, running.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let running = AppModel.shared.engine.runner.running.count
+        guard running > 0, !quitWithoutAsking else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = running == 1 ? "A job is still running." : "\(running) jobs are still running."
+        alert.informativeText = "Quitting stops them. Scheduled jobs do not run while Scheduler is not open."
+        alert.addButton(withTitle: "Quit and Stop")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.engine.shutdown()
     }
 }
