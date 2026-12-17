@@ -1,6 +1,9 @@
 APP := build/Build/Products/Debug/Scheduler.app
+RELEASE_APP := build/Build/Products/Release/Scheduler.app
+VERSION := $(shell sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
+DIST := build/dist
 
-.PHONY: test project app release run walkthrough walkthrough-quick gallery clean
+.PHONY: test project app release dist run walkthrough walkthrough-quick gallery clean
 
 # Core logic tests (no Xcode project needed).
 test:
@@ -17,6 +20,15 @@ app: project
 # Optimised build, for everyday use: build/Build/Products/Release/Scheduler.app
 release: project
 	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build build
+
+# What a release ships: the optimised app for Apple silicon and Intel, zipped, with the zip's SHA-256.
+dist: project
+	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
+	codesign --verify --deep --strict $(RELEASE_APP)
+	rm -rf $(DIST)
+	mkdir -p $(DIST)
+	ditto -c -k --sequesterRsrc --keepParent $(RELEASE_APP) $(DIST)/Scheduler-$(VERSION).zip
+	shasum -a 256 $(DIST)/Scheduler-$(VERSION).zip
 
 run: app
 	open $(APP)
