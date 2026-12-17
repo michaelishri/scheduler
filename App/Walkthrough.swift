@@ -503,6 +503,7 @@ enum Walkthrough {
             NSApp.appearance = NSAppearance(named: .darkAqua)
             await settingsPicture("45-dark-settings-mcp-on")
             NSApp.appearance = nil
+            await settingsPicture("46-settings-mcp-over-http", route: .http)
             model.settings.mcpEnabled = false
             model.applyMCPSettings()
             await model.mcp.settled()
@@ -1659,6 +1660,21 @@ enum Walkthrough {
             // The settings pane as it is while listening, with one client through the command.
             await settingsPicture("54-settings-mcp-on")
 
+            // What Settings offers to copy: a line for each client, for either way of connecting.
+            let byCommand = ClientSetup.all(route: .command, commandPath: model.mcpCommandPath, port: port, token: service.token)
+            let overHTTP = ClientSetup.all(route: .http, commandPath: model.mcpCommandPath, port: port, token: service.token)
+            check(
+                "Settings has a line for each client that launches this app's command",
+                byCommand.map(\.client) == ClientSetup.Client.allCases && byCommand.allSatisfy { $0.text.hasSuffix(ClientSetup.shellWord(self.model.mcpCommandPath)) || $0.text == self.model.mcpCommandPath },
+                byCommand.map(\.text).joined(separator: " | ")
+            )
+            check(
+                "and one for each over HTTP, with the address in use and the token",
+                overHTTP.map(\.client) == ClientSetup.Client.allCases && overHTTP.allSatisfy { $0.text.contains(service.token) } && overHTTP.dropLast().allSatisfy { $0.text.contains(MCPService.endpoint(port: port)) },
+                overHTTP.map { $0.text.replacingOccurrences(of: service.token, with: "<token>") }.joined(separator: " | ")
+            )
+            await settingsPicture("55-settings-mcp-over-http", route: .http)
+
             // The client goes away.
             command.close()
             let left = await until(10) { !command.process.isRunning && service.helperConnections == 0 }
@@ -1680,13 +1696,15 @@ enum Walkthrough {
             let silent = await http("server/discover", port: port, token: service.token)
             let dropped = await until(10) { waiting?.process.isRunning == false }
             check("switching it off stops listening and ends the connections there were", service.state == .off && silent.status == -1 && !exists(socketFile) && dropped, "\(service.state) \(silent.status)")
-            await settingsPicture("55-settings-mcp-off")
+            await settingsPicture("56-settings-mcp-off")
             model.tab = .runs
         }
 
         /// The MCP pane of the Settings window, shown in a plain window for the picture.
-        func settingsPicture(_ name: String) async {
-            let pane = MCPSettings().environment(model).frame(width: 480).fixedSize(horizontal: false, vertical: true)
+        func settingsPicture(_ name: String, route: ClientSetup.Route = .command) async {
+            // The gallery shows the app where people keep it, not in this build folder.
+            let installed = Walkthrough.galleryOutput != nil ? "/Applications/Scheduler.app/Contents/MacOS/scheduler-mcp" : nil
+            let pane = MCPSettings(route: route, commandPath: installed).environment(model).frame(width: 480).fixedSize(horizontal: false, vertical: true)
             let host = NSWindow(contentViewController: NSHostingController(rootView: pane))
             host.title = "MCP"
             host.makeKeyAndOrderFront(nil)

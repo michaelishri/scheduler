@@ -48,7 +48,7 @@ public final class MCPService {
     }
 
     /// The address HTTP clients connect to.
-    public static func endpoint(port: Int) -> String { "http://127.0.0.1:\(port)\(HTTPListener.path)" }
+    public nonisolated static func endpoint(port: Int) -> String { "http://127.0.0.1:\(port)\(HTTPListener.path)" }
 
     /// Brings what is listening in line with the settings. Returns at once; `settled()` waits for it.
     public func update(enabled: Bool, port: Int) {

@@ -184,6 +184,18 @@ struct MCPSettings: View {
     @State private var askAboutToken = false
     /// The line last copied, to show a tick beside it for a moment.
     @State private var copied: String?
+    /// Which way of connecting the lines under "Connect a client" are for.
+    @State private var route: ClientSetup.Route
+    /// Where the `scheduler-mcp` command is said to be, when that is not where this copy of the app has it.
+    private let commandPath: String?
+
+    /// - Parameters:
+    ///   - route: the way of connecting shown first.
+    ///   - commandPath: for pictures of the pane, which show the app in the Applications folder.
+    init(route: ClientSetup.Route = .command, commandPath: String? = nil) {
+        _route = State(initialValue: route)
+        self.commandPath = commandPath
+    }
 
     var body: some View {
         @Bindable var settings = model.settings
@@ -235,22 +247,35 @@ struct MCPSettings: View {
                         }
                     }
                 }
-                Text("A client sends the token with every request, as the header “Authorization: Bearer” and then the token.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            Section("Connect a client") {
-                command("Claude Code, over HTTP", Self.claudeHTTP(port: shownPort(service.state), token: service.token), secret: service.token)
-                command("Claude Code, through the command", Self.claudeCommand(path: model.mcpCommandPath), secret: "")
-                command("Any other client: launch this command", model.mcpCommandPath, secret: "")
-                Text("The command needs no token: only programs running as you can reach it. It opens Scheduler if it is not open.")
+            Section {
+                ForEach(ClientSetup.all(route: route, commandPath: commandPath ?? model.mcpCommandPath, port: shownPort(service.state), token: service.token)) { setup in
+                    command(setup.title, setup.text, secret: service.token)
+                }
+                Text(route == .command
+                    ? "The command needs no token: only programs running as you can reach it. It opens Scheduler if it is not open."
+                    : "Each of these holds the token, which a client sends with every request. Over HTTP a client can connect only while Scheduler is open.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                HStack {
+                    Text("Connect a client")
+                        .fixedSize()
+                    Spacer()
+                    Picker("How the client connects", selection: $route) {
+                        Text("Command").tag(ClientSetup.Route.command)
+                        Text("HTTP").tag(ClientSetup.Route.http)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
         }
         .formStyle(.grouped)
+        // On a small screen the pane is as tall as fits, and scrolls.
+        .frame(maxHeight: Self.tallest)
         .onAppear { port = String(settings.mcpPort) }
         .confirmationDialog("Make a new token?", isPresented: $askAboutToken) {
             Button("Make New Token") { service.newToken() }
@@ -260,12 +285,9 @@ struct MCPSettings: View {
         }
     }
 
-    static func claudeHTTP(port: Int, token: String) -> String {
-        "claude mcp add --transport http scheduler \(MCPService.endpoint(port: port)) --header \"Authorization: Bearer \(token.isEmpty ? "<token>" : token)\""
-    }
-
-    static func claudeCommand(path: String) -> String {
-        "claude mcp add scheduler -- \"\(path)\""
+    /// The most height the pane takes: the screen's, less the window's title and tabs.
+    private static var tallest: CGFloat {
+        max(360, (NSScreen.main?.visibleFrame.height ?? 800) - 110)
     }
 
     private func isFailure(_ state: MCPService.State) -> Bool {
@@ -326,9 +348,10 @@ struct MCPSettings: View {
         }
     }
 
-    /// A line to paste into a terminal or a client's settings, shown on one line and copied whole.
-    /// A secret in it is shown as dots.
-    private func command(_ title: String, _ line: String, secret: String) -> some View {
+    /// A line to paste into a terminal, or a few for a client's settings file, shown on one line and
+    /// copied whole. A secret in it is shown as dots.
+    private func command(_ title: String, _ text: String, secret: String) -> some View {
+        let line = text.split(separator: "\n").joined(separator: "  ")
         let shown = secret.isEmpty ? line : line.replacingOccurrences(of: secret, with: "••••••••" + secret.suffix(4))
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -341,7 +364,7 @@ struct MCPSettings: View {
                     .help(shown)
             }
             Spacer(minLength: 0)
-            copyButton(line, label: "Copy: \(title)")
+            copyButton(text, label: "Copy: \(title)")
         }
     }
 }
