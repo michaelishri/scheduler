@@ -21,9 +21,9 @@ app: project
 release: project
 	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build build
 
-# What a release ships: the optimised app for Apple silicon and Intel, zipped, with the zip's SHA-256.
+# What a release ships: the optimised app, built for Apple silicon, zipped, with the zip's SHA-256.
 dist: project
-	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
+	xcodebuild -project Scheduler.xcodeproj -scheme Scheduler -configuration Release -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=arm64 build
 	codesign --verify --deep --strict $(RELEASE_APP)
 	rm -rf $(DIST)
 	mkdir -p $(DIST)

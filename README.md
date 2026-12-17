@@ -23,7 +23,7 @@ certificates on Monday morning, check the disk every 15 minutes, publish the sit
 - **Agents can drive it**: switch on the built-in [MCP](#agents-mcp) server and Claude Code, Codex,
   OpenCode, Pi or any other MCP client can see, run and manage your jobs.
 
-Scheduler needs macOS 15 or later and runs on Apple silicon and Intel Macs.
+Scheduler needs macOS 15 or later on a Mac with Apple silicon.
 
 ## Install
 
@@ -298,7 +298,7 @@ You need Xcode with Swift 6.2.3 or later (the MCP SDK asks for it) and
 make run        # generate the Xcode project, build, and open the app
 make test       # run the logic tests (no Xcode project needed)
 make release    # optimised build for this Mac: build/Build/Products/Release/Scheduler.app
-make dist       # what a release ships: a zip for Apple silicon and Intel, in build/dist
+make dist       # what a release ships: a zip of the app, built for Apple silicon, in build/dist
 ```
 
 A build is signed to run on the Mac that made it. The app is not sandboxed, because its job is to
