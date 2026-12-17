@@ -30,8 +30,12 @@ Scheduler needs macOS 15 or later on a Mac with Apple silicon.
 With [Homebrew](https://brew.sh):
 
 ```sh
+brew trust --cask michaelishri/tap/scheduler
 brew install --cask michaelishri/tap/scheduler
 ```
+
+The first line tells Homebrew that you trust this cask, which it asks for before it installs
+anything from outside its own collection. A Homebrew too old to know `brew trust` does not need it.
 
 Or download `Scheduler-<version>.zip` from the
 [latest release](https://github.com/michaelishri/scheduler/releases/latest), unzip it, and move
