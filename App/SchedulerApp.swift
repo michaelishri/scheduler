@@ -6,6 +6,9 @@ import SwiftUI
 struct SchedulerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
+    /// The same stored preference `AppSettings.showMenuBarIcon` reads and writes. A scene only follows
+    /// a preference it holds itself, and macOS writes this one too when the icon is dragged off the menu bar.
+    @AppStorage(AppSettings.menuBarIconKey, store: AppModel.defaults) private var showMenuBarIcon = true
 
     var body: some Scene {
         Window("Scheduler", id: "main") {
@@ -14,6 +17,15 @@ struct SchedulerApp: App {
         }
         .defaultSize(width: 1080, height: 700)
         .commands { SchedulerCommands(model: model) }
+
+        MenuBarExtra(isInserted: $showMenuBarIcon) {
+            MenuBarPopover()
+                .environment(model)
+        } label: {
+            Image(systemName: model.engine.runner.running.isEmpty ? "clock.badge.checkmark" : "clock.arrow.circlepath")
+                .accessibilityLabel(model.engine.runner.running.isEmpty ? "Scheduler" : "Scheduler, a job is running")
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 

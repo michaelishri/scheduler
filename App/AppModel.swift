@@ -18,6 +18,7 @@ final class AppModel {
     static let shared = AppModel()
 
     let engine: Engine
+    let settings: AppSettings
     var selection: String?
     var tab: DetailTab = .runs
     /// Keep the newest output in view while a run is live.
@@ -30,6 +31,16 @@ final class AppModel {
 
     init(engine: Engine = Engine()) {
         self.engine = engine
+        settings = AppSettings(defaults: Self.defaults)
+    }
+
+    /// Preferences live in the app's own defaults, except when a throwaway `SCHEDULER_HOME` is in use:
+    /// then they go to a separate domain, so trying things out never changes the real preferences.
+    static let sandboxDefaultsName = "cc.mishri.scheduler.sandbox"
+
+    static var defaults: UserDefaults {
+        let sandboxed = !(ProcessInfo.processInfo.environment["SCHEDULER_HOME"] ?? "").isEmpty
+        return (sandboxed ? UserDefaults(suiteName: sandboxDefaultsName) : nil) ?? .standard
     }
 
     func start() {
@@ -146,7 +157,7 @@ final class AppModel {
     }
 
     /// The app that opens scripts and job files for editing outside Scheduler. Nil means the system's choice.
-    var externalEditor: URL? { nil }
+    var externalEditor: URL? { settings.externalEditorURL }
 
     var externalEditorLabel: String {
         externalEditor.map { "Open in \(ExternalEditor.name(of: $0))" } ?? "Open in editor"

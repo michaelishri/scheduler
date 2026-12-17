@@ -83,7 +83,15 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.borderless)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.top, 10)
+                Toggle("Show menu bar icon", isOn: Bindable(model.settings).showMenuBarIcon)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .help("Show Scheduler in the menu bar, for a quick look at every job")
             }
         }
     }

@@ -42,6 +42,7 @@ enum Walkthrough {
         let home: URL
         var lines: [String] = []
         var failures = 0
+        var main: NSWindow?
 
         init(model: AppModel, output: URL) {
             self.model = model
@@ -186,6 +187,7 @@ enum Walkthrough {
                 return
             }
             check("the main window opened", true)
+            main = window
             window.setFrame(NSRect(x: 80, y: 80, width: 1180, height: 760), display: true)
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -308,7 +310,7 @@ enum Walkthrough {
             let before = model.runs(of: "heartbeat").filter { $0.trigger == .schedule }.count
             window.close()
             await pause(0.5)
-            check("the window closed", self.window == nil)
+            check("the window closed", !window.isVisible)
             if ProcessInfo.processInfo.environment["SCHEDULER_WALKTHROUGH_QUICK"] != nil {
                 note("Quick mode: skipped waiting for a scheduled run.")
                 return
@@ -322,8 +324,63 @@ enum Walkthrough {
             }
         }
 
-        /// Steps added by later milestones.
-        func later() async {}
+        func find(_ root: NSView?, _ matches: (NSView) -> Bool) -> NSView? {
+            guard let root else { return nil }
+            if matches(root) { return root }
+            for child in root.subviews {
+                if let hit = find(child, matches) { return hit }
+            }
+            return nil
+        }
+
+        var menuBarButtons: [NSStatusBarButton] {
+            // A hidden menu bar item keeps its window, so count only the ones on screen.
+            NSApp.windows.filter(\.isVisible).compactMap { find($0.contentView, { $0 is NSStatusBarButton }) as? NSStatusBarButton }
+        }
+
+        /// The menu bar items behind those buttons. Their window keeps the item in an undeclared
+        /// property, so it is asked for by name and skipped if a future system drops it.
+        var menuBarItems: [NSStatusItem] {
+            let selector = NSSelectorFromString("statusItem")
+            return NSApp.windows.compactMap { window in
+                guard window.responds(to: selector) else { return nil }
+                return window.perform(selector)?.takeUnretainedValue() as? NSStatusItem
+            }
+        }
+
+        func later() async {
+            await menuBar()
+        }
+
+        func menuBar() async {
+            let engine = model.engine
+            await until { !self.menuBarButtons.isEmpty }
+            check("the menu bar icon is shown", menuBarButtons.count == 1 && menuBarItems.first?.isVisible == true, "\(menuBarButtons.count) \(menuBarItems.map(\.isVisible))")
+            model.settings.showMenuBarIcon = false
+            let hidden = await until(3) { self.menuBarItems.allSatisfy { !$0.isVisible } }
+            check("switching the setting off hides it", hidden && !menuBarItems.isEmpty, "\(menuBarItems.map(\.isVisible))")
+            model.settings.showMenuBarIcon = true
+            let shown = await until(3) { self.menuBarItems.contains { $0.isVisible } }
+            check("switching it on brings it back", shown, "\(menuBarItems.map(\.isVisible))")
+
+            // Open the popover the way a click does, with one job running.
+            model.runNow("slow-backup")
+            await pause(1.2)
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            menuBarButtons.first?.performClick(nil)
+            var popover: NSWindow?
+            await until(4) {
+                popover = NSApp.windows.first { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+                return popover != nil
+            }
+            check("clicking the icon opens the popover", popover != nil)
+            if let popover {
+                await picture("15-menu-bar-popover", of: popover)
+                popover.close()
+            }
+            model.stop("slow-backup")
+            await until(8) { !engine.isRunning("slow-backup") }
+        }
     }
 }
 #endif
