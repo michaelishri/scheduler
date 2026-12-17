@@ -207,6 +207,26 @@ func processExists(_ pid: pid_t) -> Bool {
 @Suite struct RunStoreTests {
     let folder = TempFolder()
 
+    @Test func jobsStartedAtTheSameInstantKeepTheirOutputApart() {
+        let root = folder.url.appendingPathComponent("runs")
+        let store = RunStore(root: root)
+        let at = date("2026-12-17 14:15:00")
+        let a = store.begin(jobID: "a", trigger: .schedule, at: at)
+        let b = store.begin(jobID: "b", trigger: .schedule, at: at)
+        #expect(a.id != b.id)
+        store.append(a.id, text: "from a\n")
+        store.append(b.id, text: "from b\n")
+        #expect(store.output(of: a) == "from a\n")
+        #expect(store.output(of: b) == "from b\n")
+        store.finish(a.id, status: .succeeded, exitCode: 0, signal: nil, at: at.addingTimeInterval(1))
+        #expect(store.liveOutput[b.id] == "from b\n")
+        store.finish(b.id, status: .failed, exitCode: 2, signal: nil, at: at.addingTimeInterval(1))
+        #expect(store.latest("a").map { store.output(of: $0) } == "from a\n")
+        #expect(store.latest("b").map { store.output(of: $0) } == "from b\n")
+        #expect(store.latest("a")?.status == .succeeded)
+        #expect(store.latest("b")?.status == .failed)
+    }
+
     @Test func historySurvivesARestartAndAnInterruptedRunIsClosed() {
         let root = folder.url.appendingPathComponent("runs")
         let store = RunStore(root: root)

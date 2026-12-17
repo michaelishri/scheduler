@@ -79,7 +79,7 @@ public final class RunStore {
     }
 
     @ObservationIgnored private var open: [String: OpenRun] = [:]
-    @ObservationIgnored private var lastRead: (id: String, text: String)?
+    @ObservationIgnored private var lastRead: (jobID: String, id: String, text: String)?
     @ObservationIgnored private let files = FileManager.default
 
     public init(root: URL) {
@@ -119,9 +119,11 @@ public final class RunStore {
     public func begin(jobID: String, trigger: RunTrigger, at start: Date) -> RunRecord {
         let folder = self.folder(jobID)
         try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Live output and open files are looked up by run id alone, so an id must be unique across every job:
+        // two jobs due at the same minute start in the same instant.
         var id = Self.stamp(start)
         var counter = 2
-        while runs[jobID]?.contains(where: { $0.id == id }) == true || files.fileExists(atPath: metaURL(jobID, id).path) {
+        while open[id] != nil || runs.values.contains(where: { $0.contains { $0.id == id } }) || files.fileExists(atPath: metaURL(jobID, id).path) {
             id = "\(Self.stamp(start))-\(counter)"
             counter += 1
         }
@@ -163,7 +165,7 @@ public final class RunStore {
         let rest = run.chunker.flush()
         if !rest.isEmpty { liveOutput[runID, default: ""] += rest }
         try? run.handle?.close()
-        lastRead = (runID, liveOutput[runID] ?? "")
+        lastRead = (run.jobID, runID, liveOutput[runID] ?? "")
         liveOutput[runID] = nil
 
         guard var list = runs[run.jobID], let index = list.firstIndex(where: { $0.id == runID }) else { return }
@@ -186,9 +188,9 @@ public final class RunStore {
     /// The output of a run: live while it is going, from its log file afterwards.
     public func output(of run: RunRecord) -> String {
         if let live = liveOutput[run.id] { return live }
-        if let lastRead, lastRead.id == run.id { return lastRead.text }
+        if let lastRead, lastRead.id == run.id, lastRead.jobID == run.jobID { return lastRead.text }
         let text = (try? Data(contentsOf: logURL(run.jobID, run.id))).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        lastRead = (run.id, text)
+        lastRead = (run.jobID, run.id, text)
         return text
     }
 
@@ -199,7 +201,7 @@ public final class RunStore {
             open[runID] = nil
             liveOutput[runID] = nil
         }
-        if let lastRead, runs[jobID]?.contains(where: { $0.id == lastRead.id }) == true { self.lastRead = nil }
+        if lastRead?.jobID == jobID { lastRead = nil }
         try? files.removeItem(at: folder(jobID))
         runs[jobID] = nil
     }
