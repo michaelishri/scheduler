@@ -180,6 +180,68 @@ struct FilledButtonStyle: ButtonStyle {
     }
 }
 
+/// A solid button in two parts: the main action, and an arrow that opens a menu of other ways to do it.
+struct SplitButton<Label: View>: View {
+    var color: Color = Theme.accent
+    /// Names the button, so its place in the window can be found again.
+    var name = ""
+    /// What the arrow is called for VoiceOver and in its tooltip.
+    var menuHelp = "More options"
+    let action: () -> Void
+    /// What the arrow offers.
+    let menu: () -> [Popup.Item]
+    @ViewBuilder let label: () -> Label
+
+    @Environment(\.isEnabled) private var enabled
+    @State private var anchor = Popup.Anchor()
+
+    /// The width of the arrow's part.
+    static var arrowWidth: CGFloat { 28 }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                label()
+                    .padding(.leading, 11)
+                    .padding(.trailing, 12)
+            }
+            .buttonStyle(Part(color: color))
+            // A hairline between the two parts, a shade darker than the button.
+            Rectangle()
+                .fill(Color.black.opacity(0.22))
+                .frame(width: 1, height: 30)
+                .background(color)
+            Button {
+                Popup.show(menu(), below: anchor)
+            } label: {
+                Glyph(.chevronDown)
+                    .frame(width: Self.arrowWidth)
+            }
+            .buttonStyle(Part(color: color))
+            .accessibilityLabel(menuHelp)
+            .help(menuHelp)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .opacity(enabled ? 1 : 0.45)
+        .background(PopupAnchor(anchor: anchor, name: name))
+    }
+
+    private struct Part: ButtonStyle {
+        let color: Color
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(height: 30)
+                .background(color)
+                .brightness(configuration.isPressed ? -0.08 : 0)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
 /// A small square button holding one symbol.
 struct IconButtonStyle: ButtonStyle {
     var size: CGFloat = 26
@@ -384,7 +446,13 @@ enum Popup {
         }
     }
 
-    static func show(_ items: [Item]) {
+    /// Remembers the AppKit view behind a control, so a menu can open under it.
+    final class Anchor {
+        fileprivate(set) weak var view: NSView?
+    }
+
+    /// Opens the menu under the pointer, or just below `anchor` when that is given and on screen.
+    static func show(_ items: [Item], below anchor: Anchor? = nil) {
         let target = Target()
         let menu = NSMenu()
         var selected: NSMenuItem?
@@ -399,7 +467,31 @@ enum Popup {
             if item.selected { selected = entry }
         }
         // Runs until the menu closes, so `target` stays alive for the pick.
-        menu.popUp(positioning: selected, at: NSEvent.mouseLocation, in: nil)
+        if let view = anchor?.view, view.window != nil {
+            let below = view.isFlipped ? view.bounds.maxY + 4 : view.bounds.minY - 4
+            menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: below), in: view)
+        } else {
+            menu.popUp(positioning: selected, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+}
+
+/// Sits behind a control and tells `Popup` where it is. `name` lets the view be found again.
+struct PopupAnchor: NSViewRepresentable {
+    let anchor: Popup.Anchor
+    var name = ""
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { update(view) }
+
+    private func update(_ view: NSView) {
+        anchor.view = view
+        view.identifier = NSUserInterfaceItemIdentifier(name)
     }
 }
 
@@ -511,6 +603,63 @@ struct DialogCard<Actions: View>: View {
     }
 }
 
+/// A card over a dimmed window that asks for a name: a new group, or a new name for a job or group.
+struct NameCard: View {
+    let title: String
+    let confirm: String
+    @Binding var text: String
+    let cancel: () -> Void
+    let commit: () -> Void
+
+    @FocusState private var focused: Bool
+
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        ZStack {
+            Theme.scrim
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture(perform: cancel)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 15, weight: .bold))
+                    .line(15)
+                TextField("Name", text: $text)
+                    .font(.system(size: 13))
+                    .focused($focused)
+                    .modifier(FieldBox(focused: focused))
+                    .accessibilityLabel("Name")
+                    .onSubmit(commit)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                        .keyboardShortcut(.cancelAction)
+                    Button(confirm, action: commit)
+                        .buttonStyle(FilledButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(empty)
+                }
+                .padding(.top, 6)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(22)
+            .frame(width: 380, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Theme.raised)
+                    .shadow(color: .black.opacity(0.35), radius: 30, y: 24)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.raisedBorder))
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+        }
+        .onExitCommand(perform: cancel)
+        .onAppear { focused = true }
+    }
+}
+
 /// Lays its children out in columns that each take a fixed share of the width.
 struct Columns: Layout {
     var shares: [CGFloat]
@@ -539,40 +688,6 @@ struct Columns: Layout {
         }
     }
 }
-
-/// Two columns side by side, the first a little wider, as on the Configuration tab.
-struct SplitColumns: Layout {
-    var spacing: CGFloat = 32
-    /// How much wider the first column is than the second.
-    var lead: CGFloat = 20
-
-    private func widths(_ total: CGFloat) -> (CGFloat, CGFloat) {
-        let first = max(0, (total - spacing + lead) / 2)
-        return (first, max(0, total - spacing - first))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 700
-        let (first, second) = widths(width)
-        var height: CGFloat = 0
-        for (index, subview) in subviews.prefix(2).enumerated() {
-            height = max(height, subview.sizeThatFits(ProposedViewSize(width: index == 0 ? first : second, height: nil)).height)
-        }
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (first, second) = widths(bounds.width)
-        for (index, subview) in subviews.prefix(2).enumerated() {
-            subview.place(
-                at: CGPoint(x: index == 0 ? bounds.minX : bounds.minX + first + spacing, y: bounds.minY), anchor: .topLeading,
-                proposal: ProposedViewSize(width: index == 0 ? first : second, height: nil)
-            )
-        }
-    }
-}
-
-// MARK: Window
 
 /// Puts the window's close, minimise and zoom buttons where the design has them, and lets the
 /// window be dragged by its empty areas (it has no title bar to grab).

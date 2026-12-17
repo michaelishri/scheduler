@@ -18,6 +18,8 @@ public enum ScheduleText {
             return "Every \(minutes) min"
         case .at(let time, let days):
             return "\(self.days(days)) at \(time.string)"
+        case .manual:
+            return "Manual"
         }
     }
 
@@ -44,6 +46,20 @@ public enum ScheduleText {
         if delta < 3600 { return next(date, now: now, calendar: calendar) }
         let day = day(date, now: now, calendar: calendar, lowercase: true)
         return day == "today" || day == "tomorrow" ? "\(day) \(clock(date, calendar))" : day
+    }
+
+    /// When something last ran, kept short for a list: "09:30" today, otherwise "Yesterday" or "Fri 18 Dec".
+    public static func lastRan(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let day = day(date, now: now, calendar: calendar, lowercase: false)
+        return day == "Today" ? clock(date, calendar) : day
+    }
+
+    /// How long a run has been going, in whole seconds: "18s", "1m 12s", "1h 05m".
+    public static func running(_ seconds: TimeInterval) -> String {
+        let whole = max(0, Int(seconds))
+        if whole < 60 { return "\(whole)s" }
+        if whole < 3600 { return "\(whole / 60)m \(String(format: "%02d", whole % 60))s" }
+        return "\(whole / 3600)h \(String(format: "%02d", (whole % 3600) / 60))m"
     }
 
     /// When a run started: "Today 14:30", "Yesterday 02:00", "Tue 15 Dec 02:00".

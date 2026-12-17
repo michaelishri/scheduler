@@ -64,9 +64,14 @@ public enum Schedule: Equatable, Sendable {
     case every(minutes: Int)
     /// At a time of day. An empty set of days means every day.
     case at(TimeOfDay, days: Set<Weekday>)
+    /// No schedule: the job runs only when it is started, by hand or as part of its group.
+    case manual
 }
 
-/// One job: a script and when to run it. `id` is the job file's name without ".yaml".
+/// One job: a script and when to run it.
+///
+/// A job on its own lives in its own file, and `id` is that file's name without ".yaml".
+/// A job in a group lives in the group's file, and `id` is "<group id>/<the job's id in that file>".
 public struct Job: Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
@@ -86,8 +91,30 @@ public struct Job: Equatable, Sendable, Identifiable {
     /// The script as a file URL, or nil when no path has been entered yet.
     public var scriptURL: URL? { Job.expand(run) }
 
-    /// True when the job has a script path and is switched on, so the scheduler should time it.
-    public var isSchedulable: Bool { enabled && scriptURL != nil }
+    /// True when the job has a schedule and a script path and is switched on, so the scheduler should time it.
+    public var isSchedulable: Bool { enabled && scriptURL != nil && schedule != .manual }
+
+    /// True when the job has no schedule of its own.
+    public var isManual: Bool { schedule == .manual }
+
+    /// The group this job is in, if any.
+    public var groupID: String? { Job.groupID(of: id) }
+
+    /// The id of a job in a group.
+    public static func id(group: String, local: String) -> String { group + "/" + local }
+
+    /// The group part of a job id, or nil for a job on its own.
+    public static func groupID(of id: String) -> String? {
+        id.firstIndex(of: "/").map { String(id[..<$0]) }
+    }
+
+    /// The file a job lives in, without ".yaml": its group's, or its own.
+    public static func fileID(of id: String) -> String { groupID(of: id) ?? id }
+
+    /// The job's id within its file. For a job on its own that is the whole id.
+    public static func localID(of id: String) -> String {
+        id.firstIndex(of: "/").map { String(id[id.index(after: $0)...]) } ?? id
+    }
 
     /// Expands "~" and treats a relative path as relative to the home folder.
     public static func expand(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {

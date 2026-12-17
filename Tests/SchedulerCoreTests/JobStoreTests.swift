@@ -83,7 +83,7 @@ func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Boo
         #expect(entry?.error == JobFileError(line: 3, message: "Unknown key “evry”. Did you mean “every”?"))
         #expect(entry?.job.schedule == .every(minutes: 15))
         #expect(entry?.hasValidSettings == true)
-        #expect(entry?.fileText.contains("evry") == true)
+        #expect(entry?.fileName == "disk.yaml")
         #expect(store.jobs.count == 1)
         #expect(changes == 1)
 

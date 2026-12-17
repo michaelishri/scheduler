@@ -21,6 +21,18 @@ public final class AppSettings {
 
     public static let fontSizes: [Double] = [11, 12, 13, 14, 16, 18]
     public static let tabWidths: [Int] = [2, 4, 8]
+    /// The sidebar's width as designed, with its dividing line, and the narrowest it can be dragged.
+    public nonisolated static let defaultSidebarWidth: Double = 256
+    public nonisolated static let minSidebarWidth: Double = 200
+    /// The most of the window the sidebar may take.
+    public nonisolated static let maxSidebarShare: Double = 0.4
+    public nonisolated static let defaultMCPPort = 47821
+
+    /// The width to show the sidebar at in a window this wide: what was asked for, within the limits.
+    public nonisolated static func sidebarWidth(wanted: Double, window: Double) -> Double {
+        let most = max(minSidebarWidth, (window * maxSidebarShare).rounded(.down))
+        return min(max(wanted, minSidebarWidth), most)
+    }
 
     public var showMenuBarIcon: Bool {
         didSet {
@@ -37,6 +49,14 @@ public final class AppSettings {
     public var editorAppearance: Appearance { didSet { defaults.set(editorAppearance.rawValue, forKey: Key.appearance) } }
     /// The app that opens scripts and job files for editing outside Scheduler. Nil means the system's choice.
     public var externalEditorPath: String? { didSet { defaults.set(externalEditorPath, forKey: Key.externalEditor) } }
+    /// The groups folded shut in the sidebar, by id. A group not listed here shows its jobs.
+    public var collapsedGroups: Set<String> { didSet { defaults.set(collapsedGroups.sorted(), forKey: Key.collapsedGroups) } }
+    /// How wide the sidebar was last dragged. The window shows it no wider than its own limit allows.
+    public var sidebarWidth: Double { didSet { defaults.set(sidebarWidth, forKey: Key.sidebarWidth) } }
+    /// Whether agents may connect over MCP. Off until switched on.
+    public var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: Key.mcpEnabled) } }
+    /// The port on this Mac that MCP clients connect to.
+    public var mcpPort: Int { didSet { defaults.set(mcpPort, forKey: Key.mcpPort) } }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -52,6 +72,10 @@ public final class AppSettings {
         static let lineNumbers = "editorShowsLineNumbers"
         static let appearance = "editorAppearance"
         static let externalEditor = "externalEditorPath"
+        static let collapsedGroups = "collapsedGroups"
+        static let sidebarWidth = "sidebarWidth"
+        static let mcpEnabled = "mcpEnabled"
+        static let mcpPort = "mcpPort"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -65,6 +89,12 @@ public final class AppSettings {
         editorShowsLineNumbers = defaults.object(forKey: Key.lineNumbers) as? Bool ?? true
         editorAppearance = (defaults.string(forKey: Key.appearance)).flatMap(Appearance.init(rawValue:)) ?? .system
         externalEditorPath = defaults.string(forKey: Key.externalEditor)
+        collapsedGroups = Set(defaults.stringArray(forKey: Key.collapsedGroups) ?? [])
+        let width = defaults.object(forKey: Key.sidebarWidth) as? Double ?? Self.defaultSidebarWidth
+        sidebarWidth = width.isFinite ? max(width, Self.minSidebarWidth) : Self.defaultSidebarWidth
+        mcpEnabled = defaults.object(forKey: Key.mcpEnabled) as? Bool ?? false
+        let port = defaults.object(forKey: Key.mcpPort) as? Int ?? Self.defaultMCPPort
+        mcpPort = (1024...65535).contains(port) ? port : Self.defaultMCPPort
 
         // The menu bar preference can also be changed from outside this object (macOS does so when
         // the icon is dragged off the menu bar), so follow the stored value.

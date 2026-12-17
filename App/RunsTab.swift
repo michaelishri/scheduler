@@ -43,7 +43,8 @@ struct RunsTab: View {
                         .help("Open this output in the Output tab")
                 }
                 TerminalPanel(entry: entry, run: run, large: false)
-                    .frame(minHeight: 200)
+                    // Low enough that the smallest window still holds the runs above it.
+                    .frame(minHeight: 120)
             }
         }
         .padding(.horizontal, 24)
@@ -155,8 +156,12 @@ struct RunsTable: View {
                         }
                     }
                 }
-                // Five runs show at once; older ones scroll.
-                .frame(height: CGFloat(min(runs.count, 5)) * Self.rowHeight)
+                // Five runs show at once; older ones scroll. A short window shows fewer, down to two.
+                .frame(
+                    minHeight: CGFloat(min(runs.count, 2)) * Self.rowHeight,
+                    idealHeight: CGFloat(min(runs.count, 5)) * Self.rowHeight,
+                    maxHeight: CGFloat(min(runs.count, 5)) * Self.rowHeight
+                )
             }
         }
         // The border sits around the rows, not over them.

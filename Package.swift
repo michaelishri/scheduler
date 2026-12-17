@@ -6,18 +6,33 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "SchedulerCore", targets: ["SchedulerCore"]),
+        .library(name: "SchedulerMCP", targets: ["SchedulerMCP"]),
+        .executable(name: "scheduler-mcp", targets: ["scheduler-mcp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.4.0"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
     ],
     targets: [
         .target(
             name: "SchedulerCore",
             dependencies: [.product(name: "Yams", package: "Yams")]
         ),
+        // The MCP server: Scheduler's jobs and groups as tools for agents.
+        .target(
+            name: "SchedulerMCP",
+            dependencies: ["SchedulerCore", .product(name: "MCP", package: "swift-sdk")]
+        ),
+        // The command an MCP client launches: it joins the client to the running app.
+        .executableTarget(name: "scheduler-mcp", dependencies: ["SchedulerCore"]),
         .testTarget(
             name: "SchedulerCoreTests",
             dependencies: ["SchedulerCore"]
+        ),
+        .testTarget(
+            name: "SchedulerMCPTests",
+            // The command is listed so that it is built before these tests, which run it.
+            dependencies: ["SchedulerMCP", "SchedulerCore", "scheduler-mcp", .product(name: "MCP", package: "swift-sdk")]
         ),
     ]
 )

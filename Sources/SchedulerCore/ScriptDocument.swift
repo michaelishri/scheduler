@@ -139,7 +139,7 @@ public final class ScriptDocument {
     }
 
     /// Writes atomically, keeping the file's permissions. A new file is made executable.
-    static func write(_ text: String, to url: URL) throws {
+    public static func write(_ text: String, to url: URL) throws {
         let files = FileManager.default
         // Write through a symlink rather than replacing it.
         let target = files.fileExists(atPath: url.path) ? url.resolvingSymlinksInPath() : url

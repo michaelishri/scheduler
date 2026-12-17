@@ -48,7 +48,14 @@ extension RunStatus {
 }
 
 extension RunRecord {
-    var triggerText: String { trigger == .manual ? "Manual" : "Schedule" }
+    var triggerText: String {
+        switch trigger {
+        case .schedule: "Schedule"
+        case .manual: "Manual"
+        case .group: "Group run"
+        case .agent: "Agent"
+        }
+    }
 
     /// The last line under a finished run's output: "exit 0 · 0.4s".
     var footer: String? {

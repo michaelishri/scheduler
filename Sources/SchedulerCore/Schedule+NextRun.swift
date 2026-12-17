@@ -4,6 +4,9 @@ extension Schedule {
     /// The first time this schedule fires strictly after `date`.
     public func nextRun(after date: Date, calendar: Calendar) -> Date? {
         switch self {
+        case .manual:
+            return nil
+
         case .every(let minutes):
             // A grid counted from midnight, so "every 15 min" means :00, :15, :30, :45.
             let step = TimeInterval(max(1, minutes) * 60)

@@ -18,19 +18,76 @@ public struct JobFileError: Error, Equatable, Sendable, CustomStringConvertible 
     }
 }
 
-/// Reads and writes the YAML for one job.
+/// A group of jobs kept together in one file, in the order they run when the group is run.
+public struct JobGroup: Equatable, Sendable, Identifiable {
+    /// The group file's name without ".yaml".
+    public var id: String
+    public var name: String
+    /// The jobs in run order. Each id is "<group id>/<the job's id in the file>".
+    public var jobs: [Job]
+
+    public init(id: String, name: String, jobs: [Job] = []) {
+        self.id = id
+        self.name = name
+        self.jobs = jobs
+    }
+}
+
+/// What one file in the jobs folder holds: a job on its own, or a group of jobs.
+public enum JobDocument: Equatable, Sendable {
+    case job(Job)
+    case group(JobGroup)
+}
+
+/// Reads and writes the YAML files in the jobs folder.
+///
+/// A job on its own:
 ///
 ///     name: Renew certificates
 ///     run: ~/scripts/renew-certs.sh
-///     at: "09:30"        # or  every: 15m
+///     at: "09:30"        # or  every: 15m. With neither, the job only runs when started.
 ///     days: [mon]        # optional, with "at"
 ///     enabled: false     # optional, default true
+///
+/// A group, with its jobs in run order:
+///
+///     name: Nightly backup
+///     jobs:
+///       - name: Dump databases
+///         run: ~/scripts/dump-databases.sh
+///         at: "01:30"
+///       - name: Sync to NAS
+///         run: ~/scripts/sync-to-nas.sh
+///
+/// A job in a group may carry `id: …`, which ties its run history to it. Without one, the id is made
+/// from the name, so the app only writes `id` where the name alone would give a different one.
 public enum JobFile {
     public static let knownKeys = ["name", "run", "every", "at", "days", "enabled"]
+    static let groupKeys = ["name", "jobs"]
+    static let groupJobKeys = ["id"] + knownKeys
 
     // MARK: Reading
 
+    /// Reads a file that holds one job.
     public static func decode(_ text: String, id: String) throws -> Job {
+        try job(from: try root(text), id: id, keys: knownKeys, line: nil).job
+    }
+
+    /// Reads a file that holds either one job or a group: a group is a file with a `jobs` list.
+    public static func decodeDocument(_ text: String, id: String) throws -> JobDocument {
+        let mapping = try root(text)
+        if mapping.contains(where: { $0.key.scalar?.string == "jobs" }) {
+            return .group(try group(from: mapping, id: id))
+        }
+        return .job(try job(from: mapping, id: id, keys: knownKeys, line: nil).job)
+    }
+
+    /// A guess for a file too broken to read: does it look as if it was meant to be a group?
+    public static func looksLikeGroup(_ text: String) -> Bool {
+        text.split(separator: "\n", omittingEmptySubsequences: true).contains { $0.hasPrefix("jobs:") }
+    }
+
+    private static func root(_ text: String) throws -> Node.Mapping {
         let root: Node?
         do {
             root = try Yams.compose(yaml: text)
@@ -45,50 +102,67 @@ public enum JobFile {
         guard case .mapping(let mapping) = root else {
             throw JobFileError(line: root.mark?.line, message: "Expected settings such as “name: …”, one per line.")
         }
+        return mapping
+    }
 
+    /// The settings of a mapping, checked against the keys allowed there.
+    private struct Fields {
         var values: [String: Node] = [:]
-        var keyLines: [String: Int] = [:]
-        for (keyNode, valueNode) in mapping {
-            guard let key = keyNode.scalar?.string else {
-                throw JobFileError(line: keyNode.mark?.line, message: "Setting names must be plain words.")
+        var lines: [String: Int] = [:]
+
+        init(_ mapping: Node.Mapping, keys: [String]) throws {
+            for (keyNode, valueNode) in mapping {
+                guard let key = keyNode.scalar?.string else {
+                    throw JobFileError(line: keyNode.mark?.line, message: "Setting names must be plain words.")
+                }
+                guard keys.contains(key) else {
+                    let hint = JobFile.closestKey(to: key, among: keys).map { " Did you mean “\($0)”?" } ?? ""
+                    throw JobFileError(line: keyNode.mark?.line, message: "Unknown key “\(key)”.\(hint)")
+                }
+                guard values[key] == nil else {
+                    throw JobFileError(line: keyNode.mark?.line, message: "“\(key)” appears more than once.")
+                }
+                values[key] = valueNode
+                lines[key] = keyNode.mark?.line
             }
-            guard knownKeys.contains(key) else {
-                let hint = closestKey(to: key).map { " Did you mean “\($0)”?" } ?? ""
-                throw JobFileError(line: keyNode.mark?.line, message: "Unknown key “\(key)”.\(hint)")
-            }
-            guard values[key] == nil else {
-                throw JobFileError(line: keyNode.mark?.line, message: "“\(key)” appears more than once.")
-            }
-            values[key] = valueNode
-            keyLines[key] = keyNode.mark?.line
         }
 
         func value(_ key: String) throws -> String? {
             guard let node = values[key] else { return nil }
             guard let scalar = node.scalar else {
-                throw JobFileError(line: keyLines[key], message: "“\(key)” should be a single value.")
+                throw JobFileError(line: lines[key], message: "“\(key)” should be a single value.")
             }
             // An empty value ("name:") arrives as an empty or null scalar.
             return node.null != nil && scalar.style == .plain ? "" : scalar.string
         }
+    }
 
-        guard let name = try value("name")?.trimmingCharacters(in: .whitespaces) else {
-            throw JobFileError(line: nil, message: "Missing “name”.")
+    /// Reads one job's settings. `line` is where the job starts, for problems that have no line of their own.
+    private static func job(from mapping: Node.Mapping, id: String, keys: [String], line: Int?) throws -> (job: Job, ownID: String?) {
+        let fields = try Fields(mapping, keys: keys)
+        let values = fields.values, keyLines = fields.lines
+
+        guard let name = try fields.value("name")?.trimmingCharacters(in: .whitespaces) else {
+            throw JobFileError(line: line, message: "Missing “name”.")
         }
         guard !name.isEmpty else {
             throw JobFileError(line: keyLines["name"], message: "“name” has no value.")
         }
-        guard let run = try value("run") else {
-            throw JobFileError(line: nil, message: "Missing “run”: the script to run.")
+        guard let run = try fields.value("run") else {
+            throw JobFileError(line: line, message: "Missing “run”: the script to run.")
         }
 
         let schedule: Schedule
-        switch (try value("every"), try value("at")) {
+        switch (try fields.value("every"), try fields.value("at")) {
         case (.some, .some):
-            let line = max(keyLines["every"] ?? 0, keyLines["at"] ?? 0)
-            throw JobFileError(line: line == 0 ? nil : line, message: "Use either “every” or “at”, not both.")
+            let both = max(keyLines["every"] ?? 0, keyLines["at"] ?? 0)
+            throw JobFileError(line: both == 0 ? nil : both, message: "Use either “every” or “at”, not both.")
         case (nil, nil):
-            throw JobFileError(line: nil, message: "Missing a schedule: add “every: 15m” or “at: \"09:30\"”.")
+            // No schedule: a job that only runs when it is started.
+            guard values["days"] == nil else {
+                throw JobFileError(line: keyLines["days"], message: "“days” only works together with “at”.")
+            }
+            schedule = .manual
         case (.some(let every), nil):
             guard values["days"] == nil else {
                 throw JobFileError(line: keyLines["days"], message: "“days” only works together with “at”.")
@@ -108,7 +182,7 @@ public enum JobFile {
         }
 
         var enabled = true
-        if let raw = try value("enabled") {
+        if let raw = try fields.value("enabled") {
             switch raw.lowercased() {
             case "true", "yes", "on": enabled = true
             case "false", "no", "off": enabled = false
@@ -117,7 +191,78 @@ public enum JobFile {
             }
         }
 
-        return Job(id: id, name: name, run: run.trimmingCharacters(in: .whitespaces), schedule: schedule, enabled: enabled)
+        var ownID: String?
+        if let raw = try fields.value("id") {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            guard trimmed.wholeMatch(of: /[A-Za-z0-9_][A-Za-z0-9._-]*/) != nil else {
+                throw JobFileError(line: keyLines["id"], message: "“id” should be a short word such as dump-databases: letters, digits, “-”, “_” and “.” only.")
+            }
+            ownID = trimmed
+        }
+
+        let job = Job(id: id, name: name, run: run.trimmingCharacters(in: .whitespaces), schedule: schedule, enabled: enabled)
+        return (job, ownID)
+    }
+
+    private static func group(from mapping: Node.Mapping, id: String) throws -> JobGroup {
+        let fields = try Fields(mapping, keys: groupKeys)
+        guard let name = try fields.value("name")?.trimmingCharacters(in: .whitespaces) else {
+            throw JobFileError(line: nil, message: "Missing “name”: the group’s name.")
+        }
+        guard !name.isEmpty else {
+            throw JobFileError(line: fields.lines["name"], message: "“name” has no value.")
+        }
+
+        let items: [Node]
+        switch fields.values["jobs"] {
+        case .sequence(let sequence)?: items = Array(sequence)
+        // "jobs:" with nothing after it is a group with no jobs yet.
+        case let node? where node.null != nil: items = []
+        default:
+            throw JobFileError(line: fields.lines["jobs"], message: "“jobs” should be a list, each job starting with “- name: …”.")
+        }
+
+        var parsed: [(job: Job, ownID: String?, line: Int?)] = []
+        var taken: Set<String> = []
+        for item in items {
+            guard case .mapping(let jobMapping) = item else {
+                throw JobFileError(line: item.mark?.line, message: "Each job should start with “- name: …”.")
+            }
+            let (job, ownID) = try job(from: jobMapping, id: "", keys: groupJobKeys, line: item.mark?.line)
+            if let ownID, !taken.insert(ownID).inserted {
+                throw JobFileError(line: item.mark?.line, message: "Two jobs have the id “\(ownID)”.")
+            }
+            parsed.append((job, ownID, item.mark?.line))
+        }
+        // A job with no id of its own gets one from its name, in file order.
+        var jobs: [Job] = []
+        for item in parsed {
+            var job = item.job
+            let local = item.ownID ?? free(slug(job.name), taken: &taken)
+            job.id = Job.id(group: id, local: local)
+            jobs.append(job)
+        }
+        return JobGroup(id: id, name: name, jobs: jobs)
+    }
+
+    /// `base`, or `base-2`, `base-3`… if that is taken. The result is added to `taken`.
+    static func free(_ base: String, taken: inout Set<String>) -> String {
+        var candidate = base
+        var counter = 2
+        while taken.contains(candidate) {
+            candidate = "\(base)-\(counter)"
+            counter += 1
+        }
+        taken.insert(candidate)
+        return candidate
+    }
+
+    /// "Renew certificates" becomes "renew-certificates".
+    public static func slug(_ name: String, fallback: String = "job") -> String {
+        let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        let pieces = folded.split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) })
+        let slug = pieces.joined(separator: "-")
+        return slug.isEmpty ? fallback : String(slug.prefix(60))
     }
 
     /// "15m", "2h", "15 min" or a bare number of minutes.
@@ -157,9 +302,10 @@ public enum JobFile {
     ]
 
     /// The known key nearest to a mistyped one, if it is close enough to suggest.
-    static func closestKey(to key: String) -> String? {
-        let scored = knownKeys.map { ($0, editDistance(key.lowercased(), $0)) }
-        guard let best = scored.min(by: { $0.1 < $1.1 }), best.1 <= 2 else { return nil }
+    static func closestKey(to key: String, among keys: [String] = knownKeys) -> String? {
+        let scored = keys.map { ($0, editDistance(key.lowercased(), $0)) }
+        // Close, and not so short that two changes would turn it into any other word.
+        guard let best = scored.min(by: { $0.1 < $1.1 }), best.1 <= 2, best.1 < min(key.count, best.0.count) else { return nil }
         return best.0
     }
 
@@ -180,9 +326,55 @@ public enum JobFile {
 
     // MARK: Writing
 
-    /// The file text for a job: fixed key order, times always quoted.
+    /// The file text for a job on its own: fixed key order, times always quoted.
     public static func encode(_ job: Job) -> String {
-        var lines = ["name: \(scalar(job.name))", "run: \(scalar(job.run))"]
+        lines(for: job, ownID: nil).joined(separator: "\n") + "\n"
+    }
+
+    public static func encode(_ document: JobDocument) -> String {
+        switch document {
+        case .job(let job): encode(job)
+        case .group(let group): encode(group)
+        }
+    }
+
+    /// The file text for a group: its name, then its jobs in run order.
+    public static func encode(_ group: JobGroup) -> String {
+        var lines = ["name: \(scalar(group.name))"]
+        guard !group.jobs.isEmpty else {
+            return (lines + ["jobs: []"]).joined(separator: "\n") + "\n"
+        }
+        lines.append("jobs:")
+        let written = idsToWrite(group)
+        for (index, job) in group.jobs.enumerated() {
+            let own = written.contains(index) ? Job.localID(of: job.id) : nil
+            for (number, line) in self.lines(for: job, ownID: own).enumerated() {
+                lines.append((number == 0 ? "  - " : "    ") + line)
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Which jobs need their id written out: those whose name alone would give a different id on reading.
+    private static func idsToWrite(_ group: JobGroup) -> Set<Int> {
+        var written: Set<Int> = []
+        while true {
+            var taken = Set(written.map { Job.localID(of: group.jobs[$0].id) })
+            var grew = false
+            for (index, job) in group.jobs.enumerated() where !written.contains(index) {
+                if free(slug(job.name), taken: &taken) != Job.localID(of: job.id) {
+                    written.insert(index)
+                    grew = true
+                }
+            }
+            if !grew { return written }
+        }
+    }
+
+    private static func lines(for job: Job, ownID: String?) -> [String] {
+        var lines: [String] = []
+        if let ownID { lines.append("id: \(scalar(ownID))") }
+        lines += ["name: \(scalar(job.name))", "run: \(scalar(job.run))"]
         switch job.schedule {
         case .every(let minutes):
             lines.append("every: \(max(1, minutes))m")
@@ -191,9 +383,12 @@ public enum JobFile {
             if !days.isEmpty {
                 lines.append("days: [\(days.sorted().map(\.rawValue).joined(separator: ", "))]")
             }
+        case .manual:
+            break
         }
-        if !job.enabled { lines.append("enabled: false") }
-        return lines.joined(separator: "\n") + "\n"
+        // Pausing stops a schedule, so a job without one has nothing to pause.
+        if !job.enabled, job.schedule != .manual { lines.append("enabled: false") }
+        return lines
     }
 
     /// Writes a string as a YAML value, quoting it unless it is obviously safe bare.

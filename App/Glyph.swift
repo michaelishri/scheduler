@@ -4,7 +4,7 @@ import SwiftUI
 /// The design's own small drawings, so the icons match it line for line.
 struct Glyph: View {
     enum Kind {
-        case plus, play, stop, warning, expand, chevronLeft, chevronRight, chevronDown, sliders, copy, check, clock
+        case plus, play, stop, warning, expand, chevronLeft, chevronRight, chevronDown, sliders, copy, check, clock, folder, grip
 
         /// The size the drawing was made for.
         var size: CGSize {
@@ -17,14 +17,16 @@ struct Glyph: View {
             case .chevronLeft, .chevronRight: CGSize(width: 8, height: 12)
             case .chevronDown: CGSize(width: 10, height: 6)
             case .check: CGSize(width: 10, height: 8)
-            case .clock: CGSize(width: 16, height: 16)
+            case .clock, .folder: CGSize(width: 16, height: 16)
+            case .grip: CGSize(width: 8, height: 14)
             }
         }
 
         /// The width of its lines, or nil for a solid shape.
         var lineWidth: CGFloat? {
             switch self {
-            case .play, .stop: nil
+            case .play, .stop, .grip: nil
+            case .folder: 1.4
             case .plus, .warning, .chevronLeft, .chevronRight: 1.6
             case .check: 1.8
             case .expand, .chevronDown, .sliders, .copy, .clock: 1.5
@@ -113,6 +115,25 @@ struct Glyph: View {
             case .clock:
                 path.addEllipse(in: CGRect(x: 1.8, y: 1.8, width: 12.4, height: 12.4))
                 line((8, 4.5), (8, 8), (10.4, 9.6))
+            case .folder:
+                // A folder with its tab at the top left, corners rounded.
+                path.move(to: point(1.8, 4.3))
+                path.addQuadCurve(to: point(3, 3.1), control: point(1.8, 3.1))
+                path.addLine(to: point(6, 3.1))
+                path.addLine(to: point(7.4, 4.7))
+                path.addLine(to: point(13, 4.7))
+                path.addQuadCurve(to: point(14.2, 5.9), control: point(14.2, 4.7))
+                path.addLine(to: point(14.2, 11.7))
+                path.addQuadCurve(to: point(13, 12.9), control: point(14.2, 12.9))
+                path.addLine(to: point(3, 12.9))
+                path.addQuadCurve(to: point(1.8, 11.7), control: point(1.8, 12.9))
+                path.closeSubpath()
+            case .grip:
+                for y in [2.0, 7.0, 12.0] {
+                    for x in [2.0, 6.0] {
+                        path.addEllipse(in: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4))
+                    }
+                }
             }
             let size = kind.size
             return path.applying(CGAffineTransform(scaleX: rect.width / size.width, y: rect.height / size.height))

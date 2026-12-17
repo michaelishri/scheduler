@@ -3,58 +3,169 @@ import SwiftUI
 
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
+    /// The window's width, which the sidebar's widest depends on. Measured from outside the layout,
+    /// so the panes sit in the window exactly as they did before the sidebar could be resized.
+    @State private var windowWidth: Double = 1020
 
     var body: some View {
+        // 256 with its dividing line, as in the design, until its edge is dragged.
+        let width = AppSettings.sidebarWidth(wanted: model.settings.sidebarWidth, window: windowWidth)
         HStack(spacing: 0) {
-            // 240 with its dividing line, as in the design.
             Sidebar()
-                .frame(width: 239)
-            Rectangle()
-                .fill(Theme.divider)
-                .frame(width: 1)
-            Group {
-                if model.engine.jobs.entries.isEmpty {
-                    NoJobs()
-                } else if let entry = model.selectedEntry {
-                    JobDetail(entry: entry)
-                } else {
-                    Text("Pick a job in the sidebar.")
-                        .foregroundStyle(Theme.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.surface)
+                .frame(width: width - 1)
+            SidebarDivider(shown: width, window: windowWidth)
+                // Its grab strip reaches a little over the panes on both sides.
+                .zIndex(1)
+            detail
+                .environment(\.paneWidth, windowWidth - width)
         }
         .font(.system(size: 13))
         .foregroundStyle(Theme.text)
-        .overlay {
-            if let entry = model.deleteCandidate {
-                DialogCard(
-                    title: "Delete “\(entry.job.name)”?",
-                    message: "This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched."
-                        + (model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""),
-                    cancel: { model.deleteCandidate = nil }
-                ) {
-                    Button("Cancel") { model.deleteCandidate = nil }
-                        .buttonStyle(OutlineButtonStyle(horizontal: 14))
-                        .keyboardShortcut(.cancelAction)
-                    Button("Delete job") {
-                        model.deleteCandidate = nil
-                        model.delete(entry)
-                    }
-                    .buttonStyle(FilledButtonStyle(color: Theme.failFill))
-                }
-            } else if let message = model.alertMessage {
-                DialogCard(title: "Scheduler", message: message, cancel: { model.alertMessage = nil }) {
-                    Button("OK") { model.alertMessage = nil }
-                        .buttonStyle(FilledButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                }
+        .overlay { dialog }
+        .ignoresSafeArea()
+        .frame(minWidth: 880, minHeight: 600)
+        .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
+        .background(WindowChrome())
+    }
+
+    private var detail: some View {
+        Group {
+            if model.engine.jobs.entries.isEmpty, model.engine.jobs.groups.isEmpty {
+                NoJobs()
+                    .frame(maxHeight: .infinity)
+            } else if let entry = model.selectedEntry {
+                JobDetail(entry: entry)
+            } else if let group = model.selectedGroup {
+                GroupDetail(group: group)
+            } else {
+                Text("Pick a job or a group in the sidebar.")
+                    .foregroundStyle(Theme.secondary)
+                    .frame(maxHeight: .infinity)
             }
         }
-        .ignoresSafeArea()
-        .frame(minWidth: 860, minHeight: 600)
-        .background(WindowChrome())
+        // Never taller than the window: a screen that needs more room than there is loses its
+        // bottom edge, and does not push the sidebar and its own heading out of place.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .clipped()
+        .background(Theme.surface)
+    }
+
+    /// The question in front of the window, if one is waiting for an answer.
+    @ViewBuilder private var dialog: some View {
+        @Bindable var model = model
+        if let entry = model.deleteCandidate {
+            DialogCard(
+                title: "Delete “\(entry.job.name)”?",
+                message: deleteMessage(entry),
+                cancel: { model.deleteCandidate = nil }
+            ) {
+                Button("Cancel") { model.deleteCandidate = nil }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                    .keyboardShortcut(.cancelAction)
+                Button("Delete job") {
+                    model.deleteCandidate = nil
+                    model.delete(entry)
+                }
+                .buttonStyle(FilledButtonStyle(color: Theme.failFill))
+            }
+        } else if let group = model.deleteGroupCandidate {
+            DialogCard(
+                title: "Delete “\(group.name)”?",
+                message: deleteMessage(group),
+                cancel: { model.deleteGroupCandidate = nil }
+            ) {
+                Button("Cancel") { model.deleteGroupCandidate = nil }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                    .keyboardShortcut(.cancelAction)
+                Button("Delete group") {
+                    model.deleteGroupCandidate = nil
+                    model.deleteGroup(group)
+                }
+                .buttonStyle(FilledButtonStyle(color: Theme.failFill))
+            }
+        } else if let prompt = model.namePrompt {
+            NameCard(
+                title: prompt.title, confirm: prompt.confirm,
+                text: Binding(get: { model.namePrompt?.text ?? "" }, set: { model.namePrompt?.text = $0 }),
+                cancel: { model.namePrompt = nil },
+                commit: { model.commitNamePrompt() }
+            )
+        } else if let message = model.alertMessage {
+            DialogCard(title: "Scheduler", message: message, cancel: { model.alertMessage = nil }) {
+                Button("OK") { model.alertMessage = nil }
+                    .buttonStyle(FilledButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func deleteMessage(_ entry: JobEntry) -> String {
+        let unsaved = model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""
+        if entry.groupID != nil {
+            return "This takes the job out of \(entry.fileName) and removes its run history. The script itself is not touched." + unsaved
+        }
+        return "This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched." + unsaved
+    }
+
+    private func deleteMessage(_ group: GroupEntry) -> String {
+        let count = group.jobIDs.count
+        let jobs = count == 0 ? "" : count == 1 ? " and removes the run history of its job" : " and removes the run history of its \(count) jobs"
+        return "This moves \(group.fileName) to the Trash\(jobs). The scripts themselves are not touched."
+    }
+}
+
+extension EnvironmentValues {
+    /// How wide the main pane is, for the screens that drop a column when it gets narrow.
+    @Entry var paneWidth: CGFloat = 764
+}
+
+/// The line between the sidebar and the main pane. Dragging it changes the sidebar's width, between
+/// its narrowest and 40% of the window; a double-click puts it back as designed.
+struct SidebarDivider: View {
+    @Environment(AppModel.self) private var model
+    /// The sidebar's width on screen now, with this line, and the window's.
+    let shown: Double
+    let window: Double
+    /// The width when the drag began.
+    @State private var start: Double?
+
+    /// How far one press of an arrow key moves it, for VoiceOver.
+    private static let step: Double = 16
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.divider)
+            .frame(width: 1)
+            .overlay {
+                RowHandle(
+                    name: "divider", sideways: true,
+                    onDoubleClick: { model.settings.sidebarWidth = AppSettings.defaultSidebarWidth },
+                    onChanged: { travel in
+                        let from = start ?? shown
+                        start = from
+                        set(from + travel)
+                    },
+                    onEnded: { _ in start = nil }
+                )
+                .frame(width: 9)
+                .help("Drag to resize the sidebar. Double-click to reset it.")
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Sidebar width")
+            .accessibilityValue("\(Int(shown)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: set(shown + Self.step)
+                case .decrement: set(shown - Self.step)
+                @unknown default: break
+                }
+            }
+    }
+
+    /// Keeps what is stored within the limits, so dragging back takes hold at once.
+    private func set(_ width: Double) {
+        let held = AppSettings.sidebarWidth(wanted: width, window: window)
+        if held != model.settings.sidebarWidth { model.settings.sidebarWidth = held }
     }
 }
 
@@ -67,7 +178,7 @@ struct NoJobs: View {
                 .font(.system(size: 20, weight: .bold))
                 .tracking(-0.2)
                 .line(20)
-            Text("Add a job to run a script at a set time or every few minutes.")
+            Text("Add a job to run a script at a set time, every few minutes, or only when you start it.")
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
                 .paragraph()
@@ -76,156 +187,5 @@ struct NoJobs: View {
                 .buttonStyle(FilledButtonStyle())
         }
         .padding(24)
-    }
-}
-
-struct Sidebar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let entries = model.engine.jobs.entries
-        VStack(alignment: .leading, spacing: 0) {
-            // Room for the window's close, minimise and zoom buttons.
-            Color.clear.frame(height: 36)
-
-            HStack {
-                Text("JOBS")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(0.44)
-                    .foregroundStyle(Theme.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button {
-                    model.newJob()
-                } label: {
-                    Glyph(.plus)
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 24, height: 24)
-                        .contentShape(RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New job")
-                .help("New job")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(entries) { entry in
-                        JobRow(
-                            entry: entry, status: model.engine.status(of: entry.id),
-                            selected: entry.id == model.selection
-                        ) {
-                            model.selection = entry.id
-                        }
-                        .contextMenu { JobMenuItems(model: model, entry: entry) }
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 16)
-            }
-            .focusable()
-            .focusEffectDisabled()
-            .onMoveCommand { direction in
-                guard let index = entries.firstIndex(where: { $0.id == model.selection }) else { return }
-                switch direction {
-                case .up where index > 0: model.selection = entries[index - 1].id
-                case .down where index < entries.count - 1: model.selection = entries[index + 1].id
-                default: break
-                }
-            }
-
-            Rectangle()
-                .fill(Theme.divider)
-                .frame(height: 1)
-            HStack(spacing: 12) {
-                Text("Show menu bar icon")
-                Spacer()
-                Switch(label: "Show menu bar icon", isOn: Bindable(model.settings).showMenuBarIcon)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .help("Show Scheduler in the menu bar, for a quick look at every job")
-        }
-        .background(Theme.sidebar)
-    }
-}
-
-struct JobRow: View {
-    let entry: JobEntry
-    let status: JobStatus
-    let selected: Bool
-    let select: () -> Void
-
-    @State private var hovering = false
-
-    private var subtitle: String {
-        if entry.error != nil, !entry.hasValidSettings { return "Cannot run until the file is fixed" }
-        if entry.job.run.isEmpty { return "No script chosen" }
-        return ScheduleText.summary(entry.job.schedule)
-    }
-
-    var body: some View {
-        Button(action: select) {
-            HStack(spacing: 10) {
-                StatusDot(status: status)
-                    .padding(.bottom, 1)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(entry.job.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .line()
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(1)
-                        .line(12)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !status.badge.isEmpty {
-                    Text(status.badge)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(status.color)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(
-                selected ? Theme.selection : hovering ? Theme.selection.opacity(0.45) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(entry.job.name), \(subtitle), \(status.spoken)")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// The actions for one job, shared by the sidebar's context menu and the Job menu.
-struct JobMenuItems: View {
-    let model: AppModel
-    let entry: JobEntry
-
-    var body: some View {
-        if model.engine.isRunning(entry.id) {
-            Button("Stop") { model.stop(entry.id) }
-        } else {
-            Button("Run now") { model.runNow(entry.id) }
-                .disabled(!entry.hasValidSettings || entry.job.scriptURL == nil)
-        }
-        Button(entry.job.enabled ? "Pause" : "Resume") { model.setEnabled(entry.id, !entry.job.enabled) }
-            .disabled(entry.error != nil)
-        Divider()
-        Button("Reveal script") { model.revealScript(entry) }
-        Button("Reveal job file") { model.revealJobFile(entry) }
-        Divider()
-        Button("Delete job…", role: .destructive) { model.deleteCandidate = entry }
     }
 }

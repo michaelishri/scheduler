@@ -17,6 +17,14 @@ targets:
     dependencies:
       - package: SchedulerPackage
         product: SchedulerCore
+      - package: SchedulerPackage
+        product: SchedulerMCP
+      # The command MCP clients launch, put beside the app's own executable.
+      - target: SchedulerMCPCommand
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     settings:
       base:
         PRODUCT_NAME: Scheduler
@@ -30,6 +38,25 @@ targets:
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: NO
         # Signed to run on this Mac only.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+  # scheduler-mcp: joins an MCP client that launches it to the running app. Built from the same
+  # source as the package's executable of that name.
+  SchedulerMCPCommand:
+    type: tool
+    platform: macOS
+    sources:
+      - Sources/scheduler-mcp
+    dependencies:
+      - package: SchedulerPackage
+        product: SchedulerCore
+    settings:
+      base:
+        PRODUCT_NAME: scheduler-mcp
+        SWIFT_VERSION: "6.0"
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: NO
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""

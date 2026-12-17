@@ -56,7 +56,7 @@ import Testing
         #expect(failure("run: b\nevery: 5m\n")?.message == "Missing “name”.")
         #expect(failure("name:\nrun: b\nevery: 5m\n") == JobFileError(line: 1, message: "“name” has no value."))
         #expect(failure("name: a\nevery: 5m\n")?.message == "Missing “run”: the script to run.")
-        #expect(failure("name: a\nrun: b\n")?.message.hasPrefix("Missing a schedule") == true)
+        #expect(failure("name: a\nrun: b\ndays: [mon]\n") == JobFileError(line: 3, message: "“days” only works together with “at”."))
         #expect(failure("name: a\nrun: b\nevery: 5m\nat: \"09:00\"\n") == JobFileError(line: 4, message: "Use either “every” or “at”, not both."))
         #expect(failure("name: a\nrun: b\nevery: soon\n")?.line == 3)
         #expect(failure("name: a\nrun: b\nevery: 0m\n")?.message == "“every” must be at least 1 minute.")

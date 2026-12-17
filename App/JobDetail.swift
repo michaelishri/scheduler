@@ -5,13 +5,33 @@ struct JobDetail: View {
     @Environment(AppModel.self) private var model
     let entry: JobEntry
 
+    /// Runs, Output, Script, Configuration.
+    private var tabs: some View {
+        @Bindable var model = model
+        return SegmentedTrack(items: DetailTab.allCases, selection: $model.tab) { tab in
+            HStack(spacing: 6) {
+                Text(tab.rawValue)
+                if tab == .script, model.document(for: entry)?.isDirty == true {
+                    // A dot marks a script with unsaved edits.
+                    Circle()
+                        .fill(Theme.run)
+                        .frame(width: 6, height: 6)
+                        .accessibilityLabel("unsaved edits")
+                }
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var model = model
         let running = model.engine.isRunning(entry.id)
         VStack(alignment: .leading, spacing: 0) {
-            // Title, script path and the main actions.
-            HStack(alignment: .top, spacing: 16) {
+            // The group the job is in, its title and script path, and the main action.
+            HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
+                    if let group = entry.groupID.flatMap({ model.engine.jobs.group($0) }) {
+                        GroupCrumb(group: group, jobID: entry.id)
+                    }
                     Text(entry.job.name)
                         .font(.system(size: 20, weight: .bold))
                         .tracking(-0.2)
@@ -26,11 +46,7 @@ struct JobDetail: View {
                         .line(12)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    Button("Reveal script") { model.revealScript(entry) }
-                        .buttonStyle(OutlineButtonStyle())
-                        .disabled(entry.job.scriptURL == nil)
-                        .help("Show the script in Finder")
+                Group {
                     if running {
                         Button {
                             model.stop(entry.id)
@@ -56,27 +72,24 @@ struct JobDetail: View {
                         .help("Run the script now")
                     }
                 }
-                // Level with the middle of the title and path.
-                .padding(.top, 9)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
 
-            // The tabs, with the schedule in words beside them.
-            HStack(spacing: 16) {
-                SegmentedTrack(items: DetailTab.allCases, selection: $model.tab) { tab in
-                    HStack(spacing: 6) {
-                        Text(tab.rawValue)
-                        if tab == .script, model.document(for: entry)?.isDirty == true {
-                            // A dot marks a script with unsaved edits.
-                            Circle()
-                                .fill(Theme.run)
-                                .frame(width: 6, height: 6)
-                                .accessibilityLabel("unsaved edits")
-                        }
-                    }
+            // The tabs, with the schedule in words beside them, or under them when the pane is too
+            // narrow for both on one line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    tabs
+                    ScheduleLine(entry: entry)
                 }
-                ScheduleLine(entry: entry)
+                VStack(alignment: .leading, spacing: 8) {
+                    tabs
+                    HStack(spacing: 16) {
+                        ScheduleLine(entry: entry)
+                    }
+                    .padding(.leading, 6)
+                }
             }
             .padding(.leading, 8)
             .padding(.trailing, 14)
@@ -103,6 +116,37 @@ struct JobDetail: View {
     }
 }
 
+/// The way back from a job to its group: a folder, the group's name and the job's place in it.
+struct GroupCrumb: View {
+    @Environment(AppModel.self) private var model
+    let group: GroupEntry
+    let jobID: String
+
+    private var text: String {
+        guard let index = group.jobIDs.firstIndex(of: jobID) else { return group.name }
+        return "\(group.name) · \(index + 1) of \(group.jobIDs.count)"
+    }
+
+    var body: some View {
+        Button {
+            model.groupSelection = group.id
+        } label: {
+            HStack(spacing: 6) {
+                Glyph(.folder, scale: 14.0 / 16.0)
+                Text(text)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .line(12)
+            }
+            .foregroundStyle(Theme.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(text). Show the group")
+        .help("Show \(group.name)")
+    }
+}
+
 /// "Every 15 min" and, at the far end, "Next run in 6 min".
 struct ScheduleLine: View {
     @Environment(AppModel.self) private var model
@@ -121,6 +165,7 @@ struct ScheduleLine: View {
     }
 
     private func next(now: Date) -> String {
+        if entry.job.isManual { return "Runs only when started" }
         if !entry.job.enabled { return "Next run paused" }
         if entry.job.run.isEmpty { return "Waiting for a script" }
         guard let next = model.engine.scheduler.nextRuns[entry.id] else { return "Not scheduled" }

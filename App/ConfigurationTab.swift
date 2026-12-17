@@ -40,14 +40,33 @@ struct ConfigurationTab: View {
     @Environment(AppModel.self) private var model
     let entry: JobEntry
 
-    private enum Kind: Hashable { case at, every }
+    private enum Kind: Hashable {
+        case at, every, manual
+
+        var title: String {
+            switch self {
+            case .at: "At a time"
+            case .every: "Every…"
+            case .manual: "Manual only"
+            }
+        }
+
+        init(_ schedule: Schedule) {
+            switch schedule {
+            case .at: self = .at
+            case .every: self = .every
+            case .manual: self = .manual
+            }
+        }
+    }
+
     private enum Repeat: Hashable { case daily, weekdays, weekends, custom }
 
     /// True once "Custom…" was picked, so the day buttons stay up while days are being chosen.
     @State private var pickingDays = false
 
-    /// The other kind of schedule, kept so switching back and forth loses nothing.
-    @State private var otherSchedule: Schedule?
+    /// The schedule last set for each kind, kept so switching back and forth loses nothing.
+    @State private var remembered: [Kind: Schedule] = [:]
 
     private var job: Job { entry.job }
     /// With no valid settings at all there is nothing sensible to edit. With a broken file but valid
@@ -56,15 +75,10 @@ struct ConfigurationTab: View {
 
     var body: some View {
         ScrollView {
-            SplitColumns {
-                form
-                    .frame(maxWidth: 480, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                JobFilePanel(entry: entry)
-                    .frame(maxWidth: 460, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(24)
+            form
+                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
         }
     }
 
@@ -119,10 +133,14 @@ struct ConfigurationTab: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     label("Schedule")
-                    SegmentedTrack(items: [Kind.at, Kind.every], selection: kind) { kind in
-                        Text(kind == .at ? "At a time" : "Every…")
+                    SegmentedTrack(items: [Kind.at, Kind.every, Kind.manual], selection: kind) { kind in
+                        Text(kind.title)
                     }
                     switch job.schedule {
+                    case .manual:
+                        Text("No schedule. This job runs only when you start it.")
+                            .foregroundStyle(Theme.secondary)
+                            .line()
                     case .every(let minutes):
                         HStack(spacing: 8) {
                             Text("Every")
@@ -168,21 +186,26 @@ struct ConfigurationTab: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        label("Enabled")
-                        Switch(label: "Enabled", isOn: Binding(get: { job.enabled }, set: { value in save { $0.enabled = value } }))
+                // With no schedule there is nothing to pause.
+                if !job.isManual {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            label("Enabled")
+                            Switch(label: "Enabled", isOn: Binding(get: { job.enabled }, set: { value in save { $0.enabled = value } }))
+                        }
+                        caption("A paused job keeps its runs and can still be run by hand.")
                     }
-                    caption("A paused job keeps its runs and can still be run by hand.")
                 }
             }
             .disabled(broken)
             .opacity(broken ? 0.55 : 1)
 
+            caption("Changes are saved to \(entry.fileName) as you make them.")
+
             VStack(spacing: 16) {
                 Rectangle().fill(Theme.cardBorder).frame(height: 1)
                 HStack(spacing: 0) {
-                    caption("Deleting moves the job’s file to the Trash.")
+                    caption(entry.groupID == nil ? "Deleting moves the job’s file to the Trash." : "Deleting takes the job out of its group’s file.")
                     Spacer(minLength: 16)
                     Button("Delete job…") { model.deleteCandidate = entry }
                         .buttonStyle(OutlineButtonStyle(tint: Theme.fail, weight: .semibold))
@@ -217,14 +240,21 @@ struct ConfigurationTab: View {
 
     private var kind: Binding<Kind> {
         Binding(
-            get: { if case .every = job.schedule { .every } else { .at } },
+            get: { Kind(job.schedule) },
             set: { wanted in
-                let current: Kind = { if case .every = job.schedule { .every } else { .at } }()
+                let current = Kind(job.schedule)
                 guard wanted != current else { return }
-                let previous = job.schedule
-                let fallback: Schedule = wanted == .every ? .every(minutes: 15) : .at(TimeOfDay(hour: 9, minute: 0)!, days: [])
-                save { $0.schedule = otherSchedule ?? fallback }
-                otherSchedule = previous
+                remembered[current] = job.schedule
+                let fallback: Schedule = switch wanted {
+                case .at: .at(TimeOfDay(hour: 9, minute: 0)!, days: [])
+                case .every: .every(minutes: 15)
+                case .manual: .manual
+                }
+                save {
+                    $0.schedule = remembered[wanted] ?? fallback
+                    // A job with no schedule is never paused.
+                    if wanted == .manual { $0.enabled = true }
+                }
             }
         )
     }
@@ -287,104 +317,5 @@ struct DayChip: View {
         .accessibilityLabel(day.rawValue.capitalized)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
-    }
-}
-
-/// The job's YAML file as it is on disk.
-struct JobFilePanel: View {
-    @Environment(AppModel.self) private var model
-    let entry: JobEntry
-
-    /// 1.7 times the 12 pt font, as in the design.
-    private static let lineHeight: CGFloat = 20.4
-
-    private var lines: [String] {
-        var lines = entry.fileText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        // A file ends with a newline; that is not an extra empty line.
-        if lines.count > 1, lines.last == "" { lines.removeLast() }
-        return lines
-    }
-
-    /// Splits "name: value" so the key can be coloured. Comments and odd lines stay whole.
-    private func parts(_ line: String) -> (key: String, value: String) {
-        guard !line.hasPrefix("#"), !line.hasPrefix(" "), let colon = line.firstIndex(of: ":") else { return ("", line) }
-        let end = line.index(after: colon)
-        return (String(line[..<end]), String(line[end...]))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(entry.fileName)
-                        .font(Theme.mono(13, weight: .bold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .line()
-                    Spacer()
-                    Text(entry.error == nil ? "Saved" : "Error")
-                        .font(Theme.label)
-                        .foregroundStyle(entry.error == nil ? Theme.ok : Theme.fail)
-                }
-                Text(Job.abbreviate(model.engine.jobs.directory) + "/")
-                    .font(Theme.mono())
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .line(12)
-            }
-
-            // Short files show whole; long lines and long files scroll inside the card.
-            GeometryReader { area in
-                ScrollView([.horizontal, .vertical]) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            let piece = parts(line)
-                            HStack(alignment: .center, spacing: 0) {
-                                Text("\(index + 1)")
-                                    .foregroundStyle(Theme.secondary)
-                                    .frame(width: 22, alignment: .trailing)
-                                    .padding(.trailing, 12)
-                                Text("\(Text(piece.key).foregroundStyle(Theme.accentText))\(Text(piece.value).foregroundStyle(Theme.text))")
-                                    .fixedSize()
-                            }
-                            .frame(height: Self.lineHeight)
-                            .padding(.trailing, 14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(entry.error?.line == index + 1 ? Theme.errorBackground : Color.clear)
-                        }
-                    }
-                    .font(Theme.mono())
-                    .textSelection(.enabled)
-                    .padding(.vertical, 12)
-                    .frame(minWidth: area.size.width, minHeight: area.size.height, alignment: .topLeading)
-                }
-            }
-            .frame(height: min(CGFloat(max(lines.count, 1)) * Self.lineHeight + 24, 304))
-            // The border sits around the text, not over it.
-            .padding(1)
-            .background(Theme.cardHeader)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.cardBorder))
-
-            if let error = entry.error {
-                Text(error.description)
-                    .font(Theme.label)
-                    .foregroundStyle(Theme.fail)
-                    .paragraph(12)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 8) {
-                Button("Reveal in Finder") { model.revealJobFile(entry) }
-                    .buttonStyle(OutlineButtonStyle())
-                Button(model.externalEditorLabel) { model.openInEditor(model.engine.jobs.fileURL(for: entry.id)) }
-                    .buttonStyle(OutlineButtonStyle())
-            }
-            Text("Changes you make here are written to this file. Edits made in another editor load automatically.")
-                .font(Theme.caption)
-                .foregroundStyle(Theme.secondary)
-                .paragraph(12)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }

@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 public enum RunTrigger: String, Codable, Sendable {
-    case schedule, manual
+    /// By its own schedule, by hand, as part of its group being run, or by an agent connected over MCP.
+    case schedule, manual, group, agent
 }
 
 public enum RunStatus: String, Codable, Sendable {
@@ -58,6 +59,7 @@ struct UTF8Chunker {
 }
 
 /// Run history and output. Each run is a small JSON file plus a log file under `root/<job id>/`.
+/// A job in a group has an id of two parts, so its folder is `root/<group id>/<job id>/`.
 @MainActor
 @Observable
 public final class RunStore {
@@ -94,9 +96,7 @@ public final class RunStore {
 
     public func load() {
         var loaded: [String: [RunRecord]] = [:]
-        let folders = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        for folder in folders where folder.hasDirectoryPath {
-            let jobID = folder.lastPathComponent
+        func read(_ folder: URL, jobID: String) {
             var records: [RunRecord] = []
             for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "json" {
                 guard let data = try? Data(contentsOf: url), var record = try? Self.decoder.decode(RunRecord.self, from: data) else { continue }
@@ -109,6 +109,16 @@ public final class RunStore {
             }
             if !records.isEmpty {
                 loaded[jobID] = records.sorted { ($0.start, $0.id) > ($1.start, $1.id) }
+            }
+        }
+        func folders(in folder: URL) -> [URL] {
+            ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []).filter(\.hasDirectoryPath)
+        }
+        for folder in folders(in: root) {
+            // A job on its own keeps its runs here; a group keeps one folder per job inside.
+            read(folder, jobID: folder.lastPathComponent)
+            for inner in folders(in: folder) {
+                read(inner, jobID: Job.id(group: folder.lastPathComponent, local: inner.lastPathComponent))
             }
         }
         runs = loaded
@@ -204,6 +214,38 @@ public final class RunStore {
         if lastRead?.jobID == jobID { lastRead = nil }
         try? files.removeItem(at: folder(jobID))
         runs[jobID] = nil
+    }
+
+    /// Removes the history of every job in a group, and the group's folder.
+    public func removeAll(group groupID: String) {
+        let prefix = groupID + "/"
+        for jobID in Set(runs.keys).union(open.values.map(\.jobID)) where jobID.hasPrefix(prefix) {
+            removeAll(jobID: jobID)
+        }
+        try? files.removeItem(at: folder(groupID))
+    }
+
+    /// Carries a job's history over to a new id, for a job that moved into or out of a group.
+    /// A job that is running keeps its history where it is.
+    public func move(jobID old: String, to new: String) {
+        guard old != new, !open.values.contains(where: { $0.jobID == old }) else { return }
+        let source = folder(old), target = folder(new)
+        if lastRead?.jobID == old || lastRead?.jobID == new { lastRead = nil }
+        // Anything already at the new place was left behind by a job that no longer exists.
+        try? files.removeItem(at: target)
+        runs[new] = nil
+        guard files.fileExists(atPath: source.path) else {
+            runs[old] = nil
+            return
+        }
+        try? files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard (try? files.moveItem(at: source, to: target)) != nil else { return }
+        var list = runs.removeValue(forKey: old) ?? []
+        for index in list.indices {
+            list[index].jobID = new
+            save(list[index])
+        }
+        if !list.isEmpty { runs[new] = list }
     }
 
     // MARK: Files

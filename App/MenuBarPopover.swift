@@ -1,13 +1,15 @@
 import SchedulerCore
 import SwiftUI
 
-/// What the menu bar icon opens: every job at a glance, with Run and Stop.
+/// What the menu bar icon opens: what is running and the latest results, with Run and Stop.
 struct MenuBarPopover: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
+    /// How many finished jobs are listed under what is running.
+    private static let latestCount = 5
+
     var body: some View {
-        let entries = model.engine.jobs.entries
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Scheduled jobs")
@@ -23,27 +25,39 @@ struct MenuBarPopover: View {
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
 
-            if entries.isEmpty {
-                Text("No jobs yet. Add one to run a script at a set time or every few minutes.")
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
-            } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(entries) { entry in
-                            PopoverRow(entry: entry)
+            TimelineView(.everyMinute) { context in
+                let items = Activity.items(model.engine, now: context.date)
+                let running = items.filter { $0.bucket == .running }
+                let latest = Array(items.filter { $0.bucket != .running }.prefix(Self.latestCount))
+                if items.isEmpty {
+                    Text("No jobs yet. Add one to run a script at a set time, every few minutes, or only when you start it.")
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !running.isEmpty {
+                                heading("Running")
+                                ForEach(running) { PopoverRow(item: $0) }
+                            }
+                            if !latest.isEmpty {
+                                // Before anything has run there are no results yet, only jobs.
+                                heading(latest.contains { $0.latest != nil } ? "Latest" : "Jobs")
+                                ForEach(latest) { PopoverRow(item: $0) }
+                            }
                         }
                     }
+                    // Room for a few running jobs, the latest five and one output peek before it scrolls.
+                    .frame(maxHeight: 640)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxHeight: 520)
-                .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 0) {
                 Rectangle().fill(Theme.divider).frame(height: 1)
                 HStack(spacing: 8) {
                     Button("Open Scheduler") { showMainWindow() }
@@ -55,15 +69,25 @@ struct MenuBarPopover: View {
                     .buttonStyle(OutlineButtonStyle(border: Theme.fieldBorder, fill: true))
                 }
                 .padding(.horizontal, 2)
+                .padding(.top, 8)
                 .padding(.bottom, 2)
             }
             .padding(.top, 4)
+
+            QuitRow()
         }
         .font(.system(size: 13))
         .foregroundStyle(Theme.text)
         .padding(8)
         .frame(width: 360)
         .background(Theme.surface)
+    }
+
+    private func heading(_ title: String) -> some View {
+        SidebarHeading(title: title)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
     }
 
     private func nextText(now: Date) -> String {
@@ -77,18 +101,47 @@ struct MenuBarPopover: View {
     }
 }
 
+/// "Quit Scheduler ⌘Q": the way out when the window is closed and only the menu bar icon is left.
+struct QuitRow: View {
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            NSApp.terminate(nil)
+        } label: {
+            HStack {
+                Text("Quit Scheduler")
+                Spacer()
+                Text("⌘Q")
+                    .foregroundStyle(Theme.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(hovering ? Theme.popSelection : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .keyboardShortcut("q", modifiers: .command)
+        .accessibilityLabel("Quit Scheduler")
+    }
+}
+
 struct PopoverRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let entry: JobEntry
+    let item: Activity.Item
+
+    private var entry: JobEntry { item.entry }
 
     var body: some View {
         let status = model.engine.status(of: entry.id)
         let running = status == .running
-        let latest = model.engine.runs.latest(entry.id)
-        // The job picked in the window shows its latest output here; so does anything running.
-        let open = latest != nil && (running || entry.id == model.selection)
+        let latest = item.latest
+        // The job picked in the window shows the end of its latest output here.
+        let open = latest != nil && entry.id == model.selection
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Button {
@@ -101,11 +154,12 @@ struct PopoverRow: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .lineLimit(1)
                                 .line()
-                            TimelineView(.periodic(from: .now, by: 15)) { context in
+                            TimelineView(.periodic(from: latest?.start ?? .now, by: running ? 1 : 15)) { context in
                                 Text(subtitle(now: context.date))
                                     .font(Theme.caption)
-                                    .foregroundStyle(entry.error != nil ? Theme.fail : Theme.secondary)
+                                    .foregroundStyle(subtitleColor)
                                     .lineLimit(1)
+                                    .monospacedDigit()
                                     .line(12)
                             }
                         }
@@ -139,7 +193,7 @@ struct PopoverRow: View {
             .padding(.trailing, 8)
 
             if open, let latest {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
                     // One row per line, cut short rather than wrapped: this is a glance, not the full output.
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(tail(of: latest).enumerated()), id: \.offset) { _, line in
@@ -167,14 +221,6 @@ struct PopoverRow: View {
                     .background(Theme.terminal, in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Latest output")
-                    HStack(spacing: 4) {
-                        Text("\(ScheduleText.started(latest.start, now: .now, calendar: .current)) · \(latest.status.label)")
-                        if running { ElapsedText(start: latest.start) }
-                    }
-                    .font(Theme.label)
-                    .foregroundStyle(latest.status.color)
-                    .lineLimit(1)
-                    .line(12)
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
@@ -192,13 +238,40 @@ struct PopoverRow: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// "Running for 1m 12s · Nightly backup", "Failed at 03:00 · Nightly backup", "09:30 · Certificates".
     private func subtitle(now: Date) -> String {
+        let group = entry.groupID.flatMap { model.engine.jobs.group($0)?.name }
+        return [what(now: now), group].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func what(now: Date) -> String {
         if entry.error != nil { return "File error · using last valid settings" }
-        let summary = ScheduleText.summary(entry.job.schedule)
-        if !entry.job.enabled { return "\(summary) · paused" }
-        if entry.job.run.isEmpty { return "No script chosen" }
-        guard let next = model.engine.scheduler.nextRuns[entry.id] else { return summary }
-        return "\(summary) · next \(ScheduleText.nextShort(next, now: now, calendar: .current))"
+        guard let latest = item.latest else {
+            // Never run: say when it will.
+            let summary = ScheduleText.summary(entry.job.schedule)
+            if entry.job.run.isEmpty { return "No script chosen" }
+            if entry.job.isManual { return summary }
+            if !entry.job.enabled { return "\(summary) · paused" }
+            guard let next = model.engine.scheduler.nextRuns[entry.id] else { return summary }
+            return "\(summary) · next \(ScheduleText.nextShort(next, now: now, calendar: .current))"
+        }
+        let today = Calendar.current.isDate(latest.start, inSameDayAs: now)
+        let when = ScheduleText.lastRan(latest.start, now: now, calendar: .current)
+        switch latest.status {
+        case .running: return "Running for \(ScheduleText.running(now.timeIntervalSince(latest.start)))"
+        case .failed: return today ? "Failed at \(when)" : "Failed · \(when)"
+        case .stopped: return today ? "Stopped at \(when)" : "Stopped · \(when)"
+        case .succeeded: return when
+        }
+    }
+
+    private var subtitleColor: Color {
+        if entry.error != nil { return Theme.fail }
+        switch item.latest?.status {
+        case .running: return Theme.warningText
+        case .failed: return Theme.fail
+        default: return Theme.secondary
+        }
     }
 
     /// The height of one line of the output peek: 1.55 times its 11 pt font.
@@ -212,7 +285,7 @@ struct PopoverRow: View {
         )
         var lines = transcript.split(separator: "\n", omittingEmptySubsequences: false)
         if lines.last == "" { lines.removeLast() }
-        // Seven rows in all: while it runs, the last one holds the cursor.
-        return lines.suffix(run.status == .running ? 6 : 7).map(String.init)
+        // Six rows in all: while it runs, the last one holds the cursor.
+        return lines.suffix(run.status == .running ? 5 : 6).map(String.init)
     }
 }

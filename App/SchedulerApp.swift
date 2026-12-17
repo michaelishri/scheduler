@@ -43,6 +43,12 @@ struct SchedulerCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Job") { model.newJob() }
                 .keyboardShortcut("n")
+            if let group = model.contextGroup, group.hasValidSettings {
+                Button("New Job in “\(group.name)”") { model.newJob(in: group.id) }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+            }
+            Button("New Group…") { model.askForNewGroup() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save Script") { model.currentDocument.map { model.save($0) } }
@@ -54,23 +60,68 @@ struct SchedulerCommands: Commands {
         CommandMenu("Job") {
             let entry = model.selectedEntry
             let running = entry.map { model.engine.isRunning($0.id) } ?? false
+            let valid = entry?.hasValidSettings == true
             Button("Run Now") { entry.map { model.runNow($0.id) } }
                 .keyboardShortcut("r")
-                .disabled(entry?.hasValidSettings != true || entry?.job.scriptURL == nil || running)
+                .disabled(!valid || entry?.job.scriptURL == nil || running)
             Button("Stop") { entry.map { model.stop($0.id) } }
                 .keyboardShortcut(".")
                 .disabled(!running)
             Divider()
+            // Pausing stops a job's own schedule; a job with no schedule has nothing to pause.
             Button(entry?.job.enabled == false ? "Resume" : "Pause") {
                 entry.map { model.setEnabled($0.id, !$0.job.enabled) }
             }
-            .disabled(entry == nil || entry?.error != nil)
-            Button("Reveal Script in Finder") { entry.map { model.revealScript($0) } }
-                .disabled(entry == nil)
+            .disabled(entry == nil || entry?.error != nil || entry?.job.isManual == true)
             Divider()
+            Button("Reveal Script in Finder") { entry.map { model.revealScript($0) } }
+                .disabled(entry?.job.scriptURL == nil)
+            Button("Open Script in Editor") { entry.map { model.openScriptInEditor($0) } }
+                .disabled(entry?.job.scriptURL == nil)
+            Divider()
+            Menu("Move to Group") {
+                ForEach(model.engine.jobs.groups.filter { $0.id != entry?.groupID }) { group in
+                    Button(group.name) { entry.map { model.move($0.id, toGroup: group.id) } }
+                        .disabled(!group.hasValidSettings)
+                }
+                if model.engine.jobs.groups.contains(where: { $0.id != entry?.groupID }) { Divider() }
+                Button("New Group…") { entry.map { model.askForNewGroup(moving: $0.id) } }
+            }
+            .disabled(!valid || running)
+            Button("Remove from Group") { entry.map { model.removeFromGroup($0.id) } }
+                .disabled(!valid || running || entry?.groupID == nil)
+            Divider()
+            Button("Rename…") { entry.map { model.askToRename(job: $0) } }
+                .disabled(!valid)
             Button("Delete Job…") { model.deleteCandidate = entry }
                 .keyboardShortcut(.delete)
                 .disabled(entry == nil)
+        }
+        CommandMenu("Group") {
+            let group = model.contextGroup
+            let running = group.map { model.engine.isRunningGroup($0.id) } ?? false
+            let valid = group?.hasValidSettings == true
+            Button("Run All in Order") { group.map { model.runGroup($0.id) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!valid || group?.jobIDs.isEmpty != false || running)
+            Button("Run All Together") { group.map { model.runGroup($0.id, mode: .together) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift, .option])
+                .disabled(!valid || group?.jobIDs.isEmpty != false || running)
+            Button("Stop") { group.map { model.stopGroup($0.id) } }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+                .disabled(!running)
+            Divider()
+            Button("Show Group") { model.groupSelection = group?.id }
+                .disabled(group == nil || model.groupSelection != nil)
+            Button("Reveal File in Finder") { group.map { model.revealFile($0.id) } }
+                .disabled(group == nil)
+            Button("Open File in Editor") { group.map { model.openInEditor(model.engine.jobs.fileURL(for: $0.id)) } }
+                .disabled(group == nil)
+            Divider()
+            Button("Rename…") { group.map { model.askToRename(group: $0) } }
+                .disabled(!valid)
+            Button("Delete Group…") { model.deleteGroupCandidate = group }
+                .disabled(group == nil)
         }
     }
 }
@@ -143,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.mcp.shutdownNow()
         AppModel.shared.engine.shutdown()
     }
 }

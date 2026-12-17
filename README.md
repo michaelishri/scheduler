@@ -3,10 +3,11 @@
 A macOS app that runs your scripts on a schedule: at a time of day, every N minutes, or only
 when you start them. Jobs are small YAML files, one per job or one per group of jobs. The app
 shows every run's output, live while it runs, and lets you start or stop a job by hand from the
-window or from the menu bar.
+window or from the menu bar. If you allow it, an agent such as Claude can do the same over
+[MCP](#agents-mcp).
 
-Requires macOS 15 or later. Building needs Xcode 16 or later and
-[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Requires macOS 15 or later. Building needs Swift 6.2.3 or later (the MCP SDK asks for it; this was
+built with Xcode 27.3) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ## Build and run
 
@@ -70,6 +71,10 @@ jobs:
 - "Run all in order" on the group's page starts its jobs one after another, top to bottom, and
   stops at the first one that fails or is stopped. A job that is already running takes its turn
   when that run ends.
+- The arrow beside that button offers "Run all together", which starts every job at once. One job
+  failing does not stop the others, and the run lasts until the last of them ends. A job that is
+  already running is left alone, so a job never runs twice at the same time. Stop ends every job
+  the run started. A group has one run at a time, of either kind.
 - A job with a schedule of its own still runs on it as well. `enabled: false` pauses only that
   schedule: a run in order still starts the job.
 - Drag a job, in the sidebar or by its grip on the group's page, to change the order. The file is
@@ -83,6 +88,12 @@ jobs:
 - Deleting a job in a group removes it from the group's file. Deleting a group moves its file to
   the Trash and removes the run history of its jobs.
 - If a group's file cannot be read, the whole group keeps running on its last valid version.
+
+## The sidebar
+
+Drag the line between the sidebar and the main pane to make the sidebar wider or narrower, from
+200 points up to 40% of the window. Double-click the line to put it back. The width is remembered;
+a window too small for it shows the sidebar at 40% until there is room again.
 
 ## How jobs run
 
@@ -110,6 +121,48 @@ edits the new version simply loads. If the file is deleted, Save puts it back.
 Font size, tab width, appearance, line wrapping, line numbers and the external editor used by
 "Open in editor" are behind the settings button on the Script tab and in Settings (⌘,).
 
+## Agents (MCP)
+
+Scheduler can be an [MCP](https://modelcontextprotocol.io) server, so that an agent such as Claude
+can see, run, create, change and delete your jobs. It is off until you switch on
+"Allow agents to connect (MCP)" in Settings, under MCP, and it works only while Scheduler is open.
+
+**A job runs a script, so an agent that may create and run jobs can run any command as you.
+Connect only agents you trust.** There is one switch for all of it; an agent that can connect can
+use every tool.
+
+It speaks the stateless revision of MCP (2026-07-28, no handshake) and the older revisions that
+begin with one, and can be reached in two ways:
+
+- **Over HTTP**, at `http://127.0.0.1:47821/mcp`. It listens on this Mac only, never on the
+  network. Every request must carry the token, as the header `Authorization: Bearer <token>`, and
+  a request sent by a web page is refused. The token is made the first time MCP is switched on;
+  "New…" in Settings replaces it, and clients set up with the old one then stop working. The port
+  can be changed in Settings.
+- **Through the `scheduler-mcp` command** inside the app, for clients that launch a command and
+  talk to it over its input and output. It needs no token: it reaches the app through a socket
+  that only your own user can open. If Scheduler is not open, the command opens it in the
+  background. If MCP is switched off, the command says so and stops.
+
+Settings shows both, ready to copy. For Claude Code, one of:
+
+```sh
+claude mcp add --transport http scheduler http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
+claude mcp add scheduler -- /Applications/Scheduler.app/Contents/MacOS/scheduler-mcp
+```
+
+The tools:
+
+| | |
+|---|---|
+| See | `list_jobs` (groups and jobs with schedule, status, last and next run), `get_job`, `list_runs`, `get_output` (the latest run's or a given run's, the end of it when it is long), `get_script` |
+| Run | `run_job` and `run_group` (in order or together), each of which can wait for the end and answer with the result; `stop_job`, `stop_group` |
+| Change | `create_job`, `update_job` (name, script, schedule, enabled), `delete_job`, `move_job` (into a group, out of one, or to a place in it), `create_group`, `rename_group`, `delete_group`, `write_script` |
+
+What an agent does follows the same rules as the window: a running job cannot be moved, deleting
+a job or a group moves its file to the Trash, and so on. A run an agent starts is listed with
+"Agent" as its trigger, and a group's page says when its run was started by an agent.
+
 ## Keyboard
 
 | Keys | Action |
@@ -120,7 +173,8 @@ Font size, tab width, appearance, line wrapping, line numbers and the external e
 | ⌘R | Run the selected job now |
 | ⌘. | Stop the selected job |
 | ⇧⌘R | Run all of the group's jobs in order |
-| ⇧⌘. | Stop the group's run in order |
+| ⌥⇧⌘R | Run all of the group's jobs together |
+| ⇧⌘. | Stop the group's run |
 | ↑ ↓ ← → | Move through the sidebar; ← and → fold and unfold a group |
 | ⌘S | Save the script |
 | ⌘⌫ | Delete the selected job |
@@ -134,6 +188,8 @@ Font size, tab width, appearance, line wrapping, line numbers and the external e
 | Job and group files | `~/.config/scheduler/jobs/` |
 | Run history and output | `~/Library/Application Support/Scheduler/runs/<job>/`, or `runs/<group>/<job>/` for a job in a group |
 | Last valid copy of each file | `~/Library/Application Support/Scheduler/last-valid/` |
+| MCP token | `~/Library/Application Support/Scheduler/mcp-token`, readable by you only; made when MCP is first switched on |
+| Socket for the `scheduler-mcp` command | `~/Library/Application Support/Scheduler/mcp.sock`, there only while MCP is on |
 | Preferences | `cc.mishri.scheduler` (`~/Library/Preferences/cc.mishri.scheduler.plist`) |
 
 To try the app without touching any of that, start it with `SCHEDULER_HOME` set to a spare folder.
@@ -148,8 +204,10 @@ open -n --env SCHEDULER_HOME=/tmp/scheduler-trial build/Build/Products/Debug/Sch
 
 1. In Settings, switch off "Open Scheduler at login" (or remove Scheduler under
    System Settings > General > Login Items).
-2. Quit Scheduler and delete the app.
-3. Delete its data, if you no longer want it:
+2. If you connected an agent, take Scheduler out of its MCP servers (for Claude Code:
+   `claude mcp remove scheduler`).
+3. Quit Scheduler and delete the app.
+4. Delete its data, if you no longer want it:
 
 ```sh
 rm -rf ~/.config/scheduler ~/Library/Application\ Support/Scheduler
@@ -162,23 +220,31 @@ Your scripts are never stored by the app; they stay wherever you keep them.
 ## Development
 
 ```
-Package.swift              SchedulerCore library and its tests (one dependency: Yams, for YAML)
+Package.swift              the libraries, the scheduler-mcp command and their tests. Two dependencies:
+                           Yams, for YAML, and the MCP Swift SDK (modelcontextprotocol/swift-sdk)
 project.yml                XcodeGen spec for the app; Scheduler.xcodeproj is generated, not checked in
 Sources/SchedulerCore/     everything except the views: job files, schedule, runner, history, script documents
-Tests/SchedulerCoreTests/  tests for all of the above
-App/                       SwiftUI views and the wiring between them and SchedulerCore
+Sources/SchedulerMCP/      the MCP server: the tools, the HTTP listener, the socket for the command
+Sources/scheduler-mcp/     the command MCP clients launch; it joins its input and output to the app
+Tests/SchedulerCoreTests/  tests for the core
+Tests/SchedulerMCPTests/   tests for the tools through a real MCP client, the HTTP side and the command
+App/                       SwiftUI views and the wiring between them and the libraries
 ```
 
 `make walkthrough` builds the app and has it drive itself through its main actions in a throwaway
 folder (`build/walkthrough-home`): running, live output, stopping, editing a job file from outside,
-a broken file and its restore, groups (making one, running it in order, a failure and Stop part-way,
-reordering, moving a job in and out, renaming, deleting), the script editor and its banners,
-deleting a job, hiding and showing the menu bar icon, and a scheduled run with the window closed.
+a broken file and its restore, groups (making one, running it in order and together, a failure and
+Stop part-way, reordering, moving a job in and out, renaming, deleting), the script editor and its
+banners, deleting a job, hiding and showing the menu bar icon, resizing the sidebar, MCP (switching
+it on, then acting as a client over HTTP and through the `scheduler-mcp` command), and a scheduled
+run with the window closed.
 It writes a pass/fail log and pictures of the window to `build/walkthrough/`.
 `make walkthrough-quick` skips the wait of up to a minute for the scheduled run. The walkthrough
 calls the same functions the buttons call; it does not click the buttons themselves. The exceptions
-are dragging a job, clicking a job in a group and right-clicking it, where it hands the window the
-mouse events a real pointer would produce. It exists only in debug builds.
+are dragging a job or the sidebar's edge, clicking a job in a group and right-clicking it, and the
+two parts of the "Run all in order" button, where it hands the window the mouse events a real
+pointer would produce. Before those it moves its window out from under the real pointer. It exists
+only in debug builds.
 
 `make gallery` is the same idea for the look of the app: it fills a throwaway folder
 (`build/gallery-home`) with the design's sample jobs and saves a picture of each screen, in the
@@ -187,5 +253,7 @@ light and the dark appearance, to `build/gallery/`, for holding beside the desig
 ## Not included
 
 A schedule for a whole group, groups inside groups, notifications, time limits for a run, per-job
-environment variables, signing for distribution, and running jobs while the app is quit.
+environment variables, signing for distribution, and running jobs while the app is quit. For MCP:
+reaching Scheduler from another machine, choosing which tools an agent may use, and jobs that call
+MCP tools elsewhere.
 # scheduler
