@@ -1,34 +1,67 @@
+<img src="docs/images/icon.png" alt="" width="96" align="right">
+
 # Scheduler
 
-A macOS app that runs your scripts on a schedule: at a time of day, every N minutes, or only
-when you start them. Jobs are small YAML files, one per job or one per group of jobs. The app
-shows every run's output, live while it runs, and lets you start or stop a job by hand from the
-window or from the menu bar. If you allow it, an agent such as Claude can do the same over
-[MCP](#agents-mcp).
+A Mac app that runs your scripts on a schedule and shows you what they did.
 
-Requires macOS 15 or later. Building needs Swift 6.2.3 or later (the MCP SDK asks for it; this was
-built with Xcode 27.3) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/job-dark.png">
+  <img src="docs/images/job.png" alt="The Scheduler window: jobs and groups in the sidebar, and a job's runs with its output arriving live" width="820">
+</picture>
 
-## Build and run
+Scheduler is for the small jobs you would otherwise hand to cron or launchd: renew the
+certificates on Monday morning, check the disk every 15 minutes, publish the site when you say so.
+
+- **A job is a script and a schedule**: a time of day (every day or on chosen days), every so many
+  minutes or hours, or no schedule at all for jobs you start yourself.
+- **You see every run**: when it started, what started it, how long it took, whether it worked, and
+  its output, live while it runs. The last 50 runs of each job are kept.
+- **Groups** hold jobs that belong together and can run them all, one after another or at once.
+- **Jobs are plain YAML files**, so you can also write, copy and version them by hand. The app picks
+  up changes as you save them.
+- **It lives in the menu bar**, so jobs keep running with the window closed.
+- **Agents can drive it**: switch on the built-in [MCP](#agents-mcp) server and Claude Code, Codex,
+  OpenCode, Pi or any other MCP client can see, run and manage your jobs.
+
+Scheduler needs macOS 15 or later and runs on Apple silicon and Intel Macs.
+
+## Install
+
+With [Homebrew](https://brew.sh):
 
 ```sh
-make run        # generate the Xcode project, build, and open the app
-make test       # run the logic tests (no Xcode project needed)
-make release    # optimised build in build/Build/Products/Release/Scheduler.app
+brew install --cask michaelishri/tap/scheduler
 ```
 
-To keep it, copy the release build to your Applications folder:
+Or download `Scheduler-<version>.zip` from the
+[latest release](https://github.com/michaelishri/scheduler/releases/latest), unzip it, and move
+Scheduler to your Applications folder.
+
+Scheduler is not notarised by Apple, so macOS refuses to open a downloaded copy the first time.
+Try to open it once, then go to System Settings > Privacy & Security and choose Open Anyway. If you
+would rather skip that, this clears the mark macOS puts on downloads:
 
 ```sh
-make release && cp -R build/Build/Products/Release/Scheduler.app /Applications/
+xattr -dr com.apple.quarantine /Applications/Scheduler.app
 ```
 
-The app is signed to run on the Mac that built it. It is not sandboxed, because its job is
-to run your scripts.
+You can also [build it yourself](#building-from-source).
+
+## Your first job
+
+1. Open Scheduler and press ⌘N. A new job opens on its Configuration tab.
+2. Give it a name, choose the script to run, and pick a schedule: "Manual", "Every" so many
+   minutes, or "At" a time of day with the days to repeat on.
+3. Press ⌘R to run it now. The Runs tab lists the run, and its output appears as it is printed.
+
+That is all there is to set up. Every change is saved to the job's file at once.
+
+The script is any file that can run: shell, Python, Ruby, anything with an interpreter on its first
+line. The Script tab edits it in place, with syntax colours for shell, Python, Ruby and JavaScript.
 
 ## Jobs
 
-A job is a file in `~/.config/scheduler/jobs/`. The file name (without `.yaml`) is the job's id.
+A job is a file in `~/.config/scheduler/jobs/`. The file's name, without `.yaml`, is the job's id.
 
 ```yaml
 name: Renew certificates
@@ -38,22 +71,34 @@ days: [mon]        # optional, with "at": mon tue wed thu fri sat sun
 enabled: false     # optional, default true
 ```
 
-- `every` takes minutes or hours: `15m`, `2h`. Runs are aligned to the clock, so `every: 15m`
-  runs at :00, :15, :30 and :45.
-- `at` is a 24-hour time in quotes. Without `days` it runs every day.
-- With neither `at` nor `every` the job is manual: it has no schedule and runs only when you start
-  it, by itself or as part of its group. `enabled` pauses a job's own schedule, so it means nothing
-  for a manual job.
-- The window is the main way to edit a job; every change there is written to the file at once.
-  Edits made to the file in another editor are picked up as soon as they are saved.
-- If a file cannot be read, the job is marked with the line that is wrong and keeps running on
-  its last valid settings. "Restore last valid file" writes those settings back.
-- Deleting a job moves its file to the Trash and removes its run history. The script is not touched.
+| Key | Meaning |
+|---|---|
+| `name` | What the job is called in the app. |
+| `run` | The script to run. `~` is your home folder. |
+| `at` | A time of day, 24-hour and in quotes. Runs every day unless `days` is given. |
+| `days` | With `at`: the days to run on. |
+| `every` | Minutes or hours between runs: `15m`, `2h`. Runs are aligned to the clock, so `every: 15m` runs at :00, :15, :30 and :45. |
+| `enabled` | `false` pauses the job's schedule. You can still run it by hand. |
+
+A job with neither `at` nor `every` is manual: it runs only when you start it, by itself or as part
+of its group.
+
+Editing in the window and editing the file are the same thing. A change in the window is written to
+the file at once, and a file saved in another editor is picked up straight away. If a file cannot be
+read, the job is marked with the line that is wrong and keeps running on its last valid settings
+until you fix it or choose "Restore last valid file".
+
+Deleting a job moves its file to the Trash and removes its run history. Your script is never touched.
 
 ## Groups
 
-A group is one file that holds several jobs, in the order they run. A file is a group when it has
-a `jobs` list; the file name (without `.yaml`) is the group's id.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.png">
+  <img src="docs/images/group.png" alt="A group's page while its jobs run together" width="820">
+</picture>
+
+A group is one file that holds several jobs, in the order they run. A file is a group when it has a
+`jobs` list.
 
 ```yaml
 name: Website release
@@ -67,101 +112,137 @@ jobs:
     at: "18:00"      # a job in a group may still have a schedule of its own
 ```
 
-- Each job takes the same keys as a job on its own.
-- "Run all in order" on the group's page starts its jobs one after another, top to bottom, and
-  stops at the first one that fails or is stopped. A job that is already running takes its turn
-  when that run ends.
-- The arrow beside that button offers "Run all together", which starts every job at once. One job
-  failing does not stop the others, and the run lasts until the last of them ends. A job that is
-  already running is left alone, so a job never runs twice at the same time. Stop ends every job
-  the run started. A group has one run at a time, of either kind.
-- A job with a schedule of its own still runs on it as well. `enabled: false` pauses only that
-  schedule: a run in order still starts the job.
-- Drag a job, in the sidebar or by its grip on the group's page, to change the order. The file is
-  rewritten in the new order.
-- Right-click a job for "Move to group" and "Remove from group". Moving a job into a group adds it
-  to the group's file and removes the job's own file; taking it out gives it a file of its own
-  again. Its run history goes with it both ways.
-- A job's id inside a group comes from its name (`Build site` is `build-site`). When the app
-  renames a job it adds an `id:` line to keep the old id, so the run history stays attached. If
-  you rename a job by hand in the file, add `id: <old id>` above its `name` to do the same.
-- Deleting a job in a group removes it from the group's file. Deleting a group moves its file to
-  the Trash and removes the run history of its jobs.
-- If a group's file cannot be read, the whole group keeps running on its last valid version.
+A group's page has one button with two ways to run everything in it:
 
-## The sidebar
+- **Run all in order** starts the jobs one after another, top to bottom, and stops at the first one
+  that fails or is stopped. A job that is already running takes its turn when that run ends.
+- **Run all together**, under the arrow beside it, starts every job at once. One job failing does
+  not stop the others, and the run lasts until the last of them ends. A job that is already running
+  is left alone.
 
-Drag the line between the sidebar and the main pane to make the sidebar wider or narrower, from
-200 points up to 40% of the window. Double-click the line to put it back. The width is remembered;
-a window too small for it shows the sidebar at 40% until there is room again.
+Stop ends the run, and every job it started. A group has one run at a time.
+
+More about groups:
+
+- Each job in a group takes the same keys as a job on its own, and one with a schedule still runs on
+  it. `enabled: false` pauses only that schedule: a run of the group still starts the job.
+- Drag a job, in the sidebar or by its grip on the group's page, to change the order.
+- Right-click a job for "Move to group" and "Remove from group". Its run history goes with it.
+- A job's id inside a group comes from its name (`Build site` is `build-site`). When the app renames
+  a job it adds an `id:` line so the history stays attached. If you rename one by hand in the file,
+  add `id: <old id>` above its `name` to do the same.
+- Deleting a job in a group removes it from the group's file. Deleting a group moves its file to the
+  Trash and removes the run history of its jobs.
 
 ## How jobs run
 
 - Scripts run through your login shell, so they see the same `PATH` as in Terminal. The working
   folder is the script's own folder.
-- A script that is not marked executable still runs, using the interpreter named on its first
-  line (`#!/usr/bin/env python3`), or `sh` if there is none.
+- A script that is not marked executable still runs, using the interpreter named on its first line
+  (`#!/usr/bin/env python3`), or `sh` if there is none.
 - A job never overlaps itself. If it is still running when its next time comes, that run is skipped.
 - Stop asks the script, and everything it started, to end, then forces it after 5 seconds.
-- Jobs run only while Scheduler is open. Closing the window leaves it running in the menu bar;
-  quitting stops the schedule. "Open Scheduler at login" is in Settings and is off by default.
-- If the Mac was asleep at a job's time of day, the job runs once when it wakes. "Every" jobs
-  simply resume.
-- The last 50 runs of each job are kept, with up to 5 MB of output per run.
+- **Jobs run only while Scheduler is open.** Closing the window leaves it running in the menu bar;
+  quitting it stops the schedule. "Open Scheduler at login" in Settings starts it with your Mac.
+- If the Mac was asleep at a job's time of day, the job runs once when it wakes. "Every" jobs simply
+  carry on.
+- The last 50 runs of each job are kept, with up to 5 MB of output for each.
 
-## Scripts
+## Around the app
 
-The Script tab edits the job's script in the app, with syntax colours for shell, Python, Ruby and
-JavaScript. Save (⌘S) writes the file; runs always use the saved file, never unsaved edits.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-bar-dark.png">
+  <img src="docs/images/menu-bar.png" alt="The menu bar popover" width="300" align="right">
+</picture>
 
-If another app changes the script while you have unsaved edits, a banner offers
-"Keep my edits" (your next Save replaces the file) or "Use version on disk". With no unsaved
-edits the new version simply loads. If the file is deleted, Save puts it back.
+- **The sidebar** has two lists: Groups, with every job in its place, and Activity, with what is
+  running and what ran most recently. Drag its edge to make it wider or narrower, up to 40% of the
+  window; double-click the edge to put it back.
+- **Each job** has four tabs: Runs (the history, with the output of the run you pick), Output (the
+  latest run, full size), Script and Configuration.
+- **The script editor** saves with ⌘S. Runs always use the saved file, never unsaved edits. If
+  another app changes the script while you have unsaved edits, a banner lets you keep yours or take
+  the version on disk. Font size, tab width, line wrapping, line numbers and the app used by "Open
+  in editor" are in Settings.
+- **The menu bar icon** shows a dot while a job is running. Its popover lists what is running, with
+  the end of its output, and what ran last. From there you can start or stop a job, make a new one,
+  open the window, or quit. The icon can be hidden in Settings.
 
-Font size, tab width, appearance, line wrapping, line numbers and the external editor used by
-"Open in editor" are behind the settings button on the Script tab and in Settings (⌘,).
+<br clear="right">
 
 ## Agents (MCP)
 
-Scheduler can be an [MCP](https://modelcontextprotocol.io) server, so that an agent such as Claude
-can see, run, create, change and delete your jobs. It is off until you switch on
-"Allow agents to connect (MCP)" in Settings, under MCP, and it works only while Scheduler is open.
+Scheduler can be an [MCP](https://modelcontextprotocol.io) server, so an agent can do what you do in
+the window: see jobs and their output, run and stop them, and create, change, move and delete them.
+It is off until you switch on "Allow agents to connect (MCP)" in Settings > MCP.
 
-**A job runs a script, so an agent that may create and run jobs can run any command as you.
-Connect only agents you trust.** There is one switch for all of it; an agent that can connect can
-use every tool.
+> [!WARNING]
+> A job runs a script, so an agent that can create and run jobs can run any command as you. Connect
+> only agents you trust. There is one switch for everything: an agent that can connect can use every
+> tool.
 
-It speaks the stateless revision of MCP (2026-07-28, no handshake) and the older revisions that
-begin with one, and can be reached in two ways:
+### Connect a client
 
-- **Over HTTP**, at `http://127.0.0.1:47821/mcp`. It listens on this Mac only, never on the
-  network. Every request must carry the token, as the header `Authorization: Bearer <token>`, and
-  a request sent by a web page is refused. The token is made the first time MCP is switched on;
-  "New…" in Settings replaces it, and clients set up with the old one then stop working. The port
-  can be changed in Settings.
-- **Through the `scheduler-mcp` command** inside the app, for clients that launch a command and
-  talk to it over its input and output. It needs no token: it reaches the app through a socket
-  that only your own user can open. If Scheduler is not open, the command opens it in the
-  background. If MCP is switched off, the command says so and stops.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mcp-dark.png">
+  <img src="docs/images/mcp.png" alt="The MCP pane in Settings, with a line to copy for each client" width="400" align="right">
+</picture>
 
-Settings shows both, ready to copy. For Claude Code, one of:
+Settings has a line to copy for each client. The simplest way to connect is the `scheduler-mcp`
+command that comes inside the app. In a terminal, run the line for your client:
 
 ```sh
-claude mcp add --transport http scheduler http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
 claude mcp add scheduler -- /Applications/Scheduler.app/Contents/MacOS/scheduler-mcp
 ```
 
-The tools:
+```sh
+codex mcp add scheduler -- /Applications/Scheduler.app/Contents/MacOS/scheduler-mcp
+```
 
-| | |
+```sh
+opencode mcp add --global scheduler -- /Applications/Scheduler.app/Contents/MacOS/scheduler-mcp
+```
+
+```sh
+pi mcp add scheduler -- /Applications/Scheduler.app/Contents/MacOS/scheduler-mcp
+```
+
+Any other client: have it launch that same path as its command, with no arguments.
+
+The command needs no token, because it reaches the app through a socket that only your own user can
+open. If Scheduler is not open, the command opens it in the background. If MCP is switched off, the
+command says so and stops.
+
+<br clear="right">
+
+### Or over HTTP
+
+For a client that cannot launch a command, Scheduler also listens at `http://127.0.0.1:47821/mcp`.
+
+- It listens on this Mac only, never on the network, and refuses requests sent by web pages.
+- Every request must carry the token from Settings, as the header `Authorization: Bearer <token>`.
+- Scheduler must be open; nothing starts it for an HTTP client.
+- The token is made the first time MCP is switched on. "New…" replaces it, and clients set up with
+  the old one stop working until they have the new one. The port can be changed.
+
+In Settings, switch "Connect a client" to HTTP for the same lines with the address and token filled
+in. For Codex that is an entry for `~/.codex/config.toml`, because its `mcp add` takes a token only
+from an environment variable.
+
+### What an agent can do
+
+| | Tools |
 |---|---|
-| See | `list_jobs` (groups and jobs with schedule, status, last and next run), `get_job`, `list_runs`, `get_output` (the latest run's or a given run's, the end of it when it is long), `get_script` |
+| See | `list_jobs` (groups and jobs with schedule, status, last and next run), `get_job`, `list_runs`, `get_output` (the latest run's or a given run's; the end of it when it is long), `get_script` |
 | Run | `run_job` and `run_group` (in order or together), each of which can wait for the end and answer with the result; `stop_job`, `stop_group` |
 | Change | `create_job`, `update_job` (name, script, schedule, enabled), `delete_job`, `move_job` (into a group, out of one, or to a place in it), `create_group`, `rename_group`, `delete_group`, `write_script` |
 
-What an agent does follows the same rules as the window: a running job cannot be moved, deleting
-a job or a group moves its file to the Trash, and so on. A run an agent starts is listed with
-"Agent" as its trigger, and a group's page says when its run was started by an agent.
+The same rules apply as in the window: a running job cannot be moved, deleting moves the file to the
+Trash, and so on. A run an agent starts is listed with "Agent" as its trigger, and a group's page
+says when its run was started by an agent.
+
+Scheduler speaks the stateless revision of MCP (2026-07-28) and the earlier revisions that begin
+with a handshake, so current and older clients both work.
 
 ## Keyboard
 
@@ -186,13 +267,58 @@ a job or a group moves its file to the Trash, and so on. A run an agent starts i
 | What | Where |
 |---|---|
 | Job and group files | `~/.config/scheduler/jobs/` |
-| Run history and output | `~/Library/Application Support/Scheduler/runs/<job>/`, or `runs/<group>/<job>/` for a job in a group |
+| Run history and output | `~/Library/Application Support/Scheduler/runs/` |
 | Last valid copy of each file | `~/Library/Application Support/Scheduler/last-valid/` |
-| MCP token | `~/Library/Application Support/Scheduler/mcp-token`, readable by you only; made when MCP is first switched on |
+| MCP token | `~/Library/Application Support/Scheduler/mcp-token`, readable by you only |
 | Socket for the `scheduler-mcp` command | `~/Library/Application Support/Scheduler/mcp.sock`, there only while MCP is on |
-| Preferences | `cc.mishri.scheduler` (`~/Library/Preferences/cc.mishri.scheduler.plist`) |
+| Preferences | `~/Library/Preferences/cc.mishri.scheduler.plist` |
 
-To try the app without touching any of that, start it with `SCHEDULER_HOME` set to a spare folder.
+Your scripts are not stored by the app. They stay wherever you keep them.
+
+## Uninstall
+
+1. In Settings, switch off "Open Scheduler at login".
+2. If you connected an agent, take Scheduler out of its MCP servers: `claude mcp remove scheduler`,
+   `codex mcp remove scheduler` or `pi mcp remove scheduler`. For OpenCode, delete the `scheduler`
+   entry from `~/.config/opencode/opencode.json`.
+3. Quit Scheduler and remove the app: `brew uninstall --cask scheduler`, or drag it to the Trash.
+4. Delete its data, if you no longer want it:
+
+```sh
+rm -rf ~/.config/scheduler ~/Library/Application\ Support/Scheduler
+defaults delete cc.mishri.scheduler
+```
+
+## Building from source
+
+You need Xcode with Swift 6.2.3 or later (the MCP SDK asks for it) and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```sh
+make run        # generate the Xcode project, build, and open the app
+make test       # run the logic tests (no Xcode project needed)
+make release    # optimised build for this Mac: build/Build/Products/Release/Scheduler.app
+make dist       # what a release ships: a zip for Apple silicon and Intel, in build/dist
+```
+
+A build is signed to run on the Mac that made it. The app is not sandboxed, because its job is to
+run your scripts.
+
+```
+Package.swift              the libraries, the scheduler-mcp command and their tests
+project.yml                XcodeGen spec for the app; Scheduler.xcodeproj is generated, not checked in
+Sources/SchedulerCore/     everything except the views: job files, schedule, runner, history, scripts
+Sources/SchedulerMCP/      the MCP server: the tools, the HTTP listener, the socket for the command
+Sources/scheduler-mcp/     the command MCP clients launch; it joins its input and output to the app
+Tests/                     tests for the core, and for the MCP server through a real client
+App/                       SwiftUI views and the wiring between them and the libraries
+design/app-icon.svg        the icon's drawing; the sizes in App/Assets.xcassets are renderings of it
+```
+
+There are two dependencies: [Yams](https://github.com/jpsim/Yams) for YAML and the
+[MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk).
+
+To try the app without touching your own jobs, start it with `SCHEDULER_HOME` set to a spare folder.
 Jobs then live in `<folder>/jobs`, history in `<folder>/support`, and preferences in a separate
 domain, `cc.mishri.scheduler.sandbox`.
 
@@ -200,60 +326,33 @@ domain, `cc.mishri.scheduler.sandbox`.
 open -n --env SCHEDULER_HOME=/tmp/scheduler-trial build/Build/Products/Debug/Scheduler.app
 ```
 
-## Removing it
+### Self-checks
 
-1. In Settings, switch off "Open Scheduler at login" (or remove Scheduler under
-   System Settings > General > Login Items).
-2. If you connected an agent, take Scheduler out of its MCP servers (for Claude Code:
-   `claude mcp remove scheduler`).
-3. Quit Scheduler and delete the app.
-4. Delete its data, if you no longer want it:
+Debug builds can drive themselves, in a throwaway folder:
 
-```sh
-rm -rf ~/.config/scheduler ~/Library/Application\ Support/Scheduler
-defaults delete cc.mishri.scheduler
-defaults delete cc.mishri.scheduler.sandbox   # only exists if SCHEDULER_HOME was used
-```
+- `make walkthrough` takes the app through its main actions and writes a pass/fail log and pictures
+  of the window to `build/walkthrough/`: running and stopping, live output, editing a job file from
+  outside, a broken file and its restore, groups, the script editor, the menu bar icon, resizing the
+  sidebar, MCP over HTTP and through the command, and a scheduled run with the window closed.
+  `make walkthrough-quick` skips the wait of up to a minute for that last one.
+- `make gallery` fills the app with sample jobs and saves a picture of each screen, light and dark,
+  to `build/gallery/`. The pictures in this README come from it.
 
-Your scripts are never stored by the app; they stay wherever you keep them.
+The walkthrough calls the same functions the buttons call. For dragging, and for a few clicks where
+the pointer matters, it hands the window the mouse events a real pointer would produce, so leave the
+mouse alone while it runs.
 
-## Development
+### Releasing
 
-```
-Package.swift              the libraries, the scheduler-mcp command and their tests. Two dependencies:
-                           Yams, for YAML, and the MCP Swift SDK (modelcontextprotocol/swift-sdk)
-project.yml                XcodeGen spec for the app; Scheduler.xcodeproj is generated, not checked in
-Sources/SchedulerCore/     everything except the views: job files, schedule, runner, history, script documents
-Sources/SchedulerMCP/      the MCP server: the tools, the HTTP listener, the socket for the command
-Sources/scheduler-mcp/     the command MCP clients launch; it joins its input and output to the app
-Tests/SchedulerCoreTests/  tests for the core
-Tests/SchedulerMCPTests/   tests for the tools through a real MCP client, the HTTP side and the command
-App/                       SwiftUI views and the wiring between them and the libraries
-```
-
-`make walkthrough` builds the app and has it drive itself through its main actions in a throwaway
-folder (`build/walkthrough-home`): running, live output, stopping, editing a job file from outside,
-a broken file and its restore, groups (making one, running it in order and together, a failure and
-Stop part-way, reordering, moving a job in and out, renaming, deleting), the script editor and its
-banners, deleting a job, hiding and showing the menu bar icon, resizing the sidebar, MCP (switching
-it on, then acting as a client over HTTP and through the `scheduler-mcp` command), and a scheduled
-run with the window closed.
-It writes a pass/fail log and pictures of the window to `build/walkthrough/`.
-`make walkthrough-quick` skips the wait of up to a minute for the scheduled run. The walkthrough
-calls the same functions the buttons call; it does not click the buttons themselves. The exceptions
-are dragging a job or the sidebar's edge, clicking a job in a group and right-clicking it, and the
-two parts of the "Run all in order" button, where it hands the window the mouse events a real
-pointer would produce. Before those it moves its window out from under the real pointer. It exists
-only in debug builds.
-
-`make gallery` is the same idea for the look of the app: it fills a throwaway folder
-(`build/gallery-home`) with the design's sample jobs and saves a picture of each screen, in the
-light and the dark appearance, to `build/gallery/`, for holding beside the design.
+1. Set `MARKETING_VERSION`, and raise `CURRENT_PROJECT_VERSION`, in `project.yml`.
+2. `make test`, then `make dist`. It prints the zip's SHA-256.
+3. Tag the commit `v<version>` and attach `build/dist/Scheduler-<version>.zip` to a GitHub release.
+4. Put the version and the SHA-256 in `Casks/scheduler.rb` in
+   [michaelishri/homebrew-tap](https://github.com/michaelishri/homebrew-tap).
 
 ## Not included
 
 A schedule for a whole group, groups inside groups, notifications, time limits for a run, per-job
-environment variables, signing for distribution, and running jobs while the app is quit. For MCP:
-reaching Scheduler from another machine, choosing which tools an agent may use, and jobs that call
-MCP tools elsewhere.
-# scheduler
+environment variables, notarisation, and running jobs while the app is quit. For MCP: reaching
+Scheduler from another machine, choosing which tools an agent may use, and jobs that call MCP tools
+elsewhere.
