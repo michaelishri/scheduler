@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "SchedulerCore", targets: ["SchedulerCore"]),
         .library(name: "SchedulerMCP", targets: ["SchedulerMCP"]),
         .library(name: "SchedulerControl", targets: ["SchedulerControl"]),
+        .library(name: "SchedulerTUI", targets: ["SchedulerTUI"]),
         .executable(name: "scheduler-mcp", targets: ["scheduler-mcp"]),
     ],
     dependencies: [
@@ -26,6 +27,8 @@ let package = Package(
         ),
         // How copies of Scheduler work together: one runs the jobs, the others are its clients.
         .target(name: "SchedulerControl", dependencies: ["SchedulerCore"]),
+        // The terminal version of Scheduler.
+        .target(name: "SchedulerTUI", dependencies: ["SchedulerCore", "SchedulerControl"]),
         // The command an MCP client launches: it joins the client to the running app.
         .executableTarget(name: "scheduler-mcp", dependencies: ["SchedulerCore"]),
         .testTarget(
@@ -35,6 +38,10 @@ let package = Package(
         .testTarget(
             name: "SchedulerControlTests",
             dependencies: ["SchedulerControl", "SchedulerCore"]
+        ),
+        .testTarget(
+            name: "SchedulerTUITests",
+            dependencies: ["SchedulerTUI", "SchedulerControl", "SchedulerCore"]
         ),
         .testTarget(
             name: "SchedulerMCPTests",
