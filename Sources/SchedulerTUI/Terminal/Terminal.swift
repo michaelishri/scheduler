@@ -8,6 +8,8 @@ private nonisolated(unsafe) var terminalIsTaken = false
 /// The input's flags before reads were made not to wait. Input and output are often one open file,
 /// so leaving them changed would hand the shell a terminal that does not wait either.
 private nonisolated(unsafe) var savedFlags: Int32 = -1
+/// The same for the output, when it is an open file of its own.
+private nonisolated(unsafe) var savedOutputFlags: Int32 = -1
 /// Everything that undoes `Terminal.enter`: mouse, paste marks, cursor, the other screen.
 private let restoreBytes: [UInt8] = Array("\u{1B}[?2026l\u{1B}[?1004l\u{1B}[?2004l\u{1B}[?1006l\u{1B}[?1002l\u{1B}[?1000l\u{1B}[0m\u{1B}[?25h\u{1B}[?1049l".utf8)
 private nonisolated(unsafe) var restorePointer: UnsafeMutablePointer<UInt8>?
@@ -19,6 +21,46 @@ private func restoreTerminalNow() {
     if let restorePointer { _ = write(STDOUT_FILENO, restorePointer, restoreBytes.count) }
     if attributesAreSaved { tcsetattr(STDIN_FILENO, TCSANOW, &savedAttributes) }
     if savedFlags != -1 { _ = fcntl(STDIN_FILENO, F_SETFL, savedFlags) }
+    if savedOutputFlags != -1 { _ = fcntl(STDOUT_FILENO, F_SETFL, savedOutputFlags) }
+}
+
+/// Bytes on their way to the terminal. The terminal takes them at its own speed, and nothing here
+/// waits for it: this program may be the one running the jobs, and a terminal that has stopped
+/// reading (a stalled connection, a window that is not being drawn) must not stop them.
+struct OutputBacklog {
+    enum Outcome: Equatable {
+        /// Everything went.
+        case empty
+        /// The terminal takes no more for now.
+        case waiting
+        /// The terminal is gone.
+        case failed
+    }
+
+    private(set) var bytes: [UInt8] = []
+    var isEmpty: Bool { bytes.isEmpty }
+    var count: Int { bytes.count }
+
+    mutating func add(_ text: String) { bytes.append(contentsOf: text.utf8) }
+
+    /// Writes what the terminal takes now. `write` is given what is left and answers as `write(2)`
+    /// does: how many bytes went, or -1 with `errno` saying why none did.
+    mutating func drain(_ write: (UnsafeRawBufferPointer) -> Int) -> Outcome {
+        while !bytes.isEmpty {
+            let count = bytes.withUnsafeBytes { write($0) }
+            if count > 0 {
+                bytes.removeFirst(min(count, bytes.count))
+            } else if count < 0, errno == EINTR {
+                continue
+            } else if count < 0, errno == EAGAIN {
+                return .waiting
+            } else {
+                bytes = []
+                return .failed
+            }
+        }
+        return .empty
+    }
 }
 
 /// The terminal the program runs in: taken over for the screens, and given back however the program ends.
@@ -37,6 +79,13 @@ public final class Terminal {
     public var onResize: (() -> Void)?
     /// Called when the program is asked to end from outside (the window closing, `kill`).
     public var onTerminate: (() -> Void)?
+    /// Called when the terminal has taken everything, after a frame was left out because it had not.
+    public var onCaughtUp: (() -> Void)?
+
+    private var backlog = OutputBacklog()
+    private var writer: DispatchSourceWrite?
+    /// A frame came while the terminal was behind. The newest one is drawn when it has caught up.
+    private var skippedFrame = false
 
     private var parser = InputParser()
     private var input: DispatchSourceRead?
@@ -99,11 +148,27 @@ public final class Terminal {
         signals.forEach { $0.cancel() }
         signals = []
         _ = parser.flush()
+        // What is still on its way goes first, for a moment at most: a terminal that takes nothing
+        // must not keep the program from ending.
+        let limit = Date().addingTimeInterval(1)
+        while drain() == .waiting, Date() < limit {
+            var descriptor = pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)
+            _ = poll(&descriptor, 1, 50)
+        }
+        writer?.cancel()
+        writer = nil
+        backlog = OutputBacklog()
+        skippedFrame = false
         restoreTerminalNow()
     }
 
     private func listen() {
         if savedFlags == -1 { savedFlags = fcntl(STDIN_FILENO, F_GETFL) }
+        // Writes must not wait either. Usually that is the same open file as the input; when it is
+        // not, it is set, and put back, on its own.
+        let outputFlags = fcntl(STDOUT_FILENO, F_GETFL)
+        if savedOutputFlags == -1 { savedOutputFlags = outputFlags }
+        if outputFlags != -1 { _ = fcntl(STDOUT_FILENO, F_SETFL, outputFlags | O_NONBLOCK) }
         _ = fcntl(STDIN_FILENO, F_SETFL, savedFlags | O_NONBLOCK)
         let source = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
         source.setEventHandler { [weak self] in
@@ -158,6 +223,12 @@ public final class Terminal {
     /// Shows a frame, sending only what differs from the one shown before.
     public func show(_ frame: Frame) {
         guard isActive else { return }
+        // The terminal is behind: this frame is left out rather than queued behind the others, and
+        // the newest one is drawn when it has caught up.
+        guard backlog.isEmpty else {
+            skippedFrame = true
+            return
+        }
         let text = frame.output(after: last, depth: depth)
         last = frame
         guard !text.isEmpty else { return }
@@ -168,22 +239,33 @@ public final class Terminal {
     /// The next frame is drawn in full.
     public func invalidate() { last = nil }
 
+    /// Sends text to the terminal: now as far as it takes it, the rest as it makes room.
     public func send(_ text: String) {
-        var bytes = Array(text.utf8)
-        var sent = 0
-        while sent < bytes.count {
-            let count = bytes[sent...].withUnsafeBytes { write(STDOUT_FILENO, $0.baseAddress, $0.count) }
-            if count > 0 {
-                sent += count
-            } else if errno == EAGAIN || errno == EINTR {
-                // The terminal is slower than we are: wait for it.
-                var descriptor = pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)
-                _ = poll(&descriptor, 1, 100)
-            } else {
-                break
+        backlog.add(text)
+        drain()
+    }
+
+    @discardableResult
+    private func drain() -> OutputBacklog.Outcome {
+        let outcome = backlog.drain { write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+        switch outcome {
+        case .waiting:
+            guard writer == nil, isActive else { break }
+            let source = DispatchSource.makeWriteSource(fileDescriptor: STDOUT_FILENO, queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { _ = self?.drain() }
+            }
+            source.resume()
+            writer = source
+        case .empty, .failed:
+            writer?.cancel()
+            writer = nil
+            if skippedFrame, outcome == .empty {
+                skippedFrame = false
+                onCaughtUp?()
             }
         }
-        bytes.removeAll()
+        return outcome
     }
 
     /// The title of the terminal's window or tab.

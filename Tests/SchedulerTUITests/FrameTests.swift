@@ -184,4 +184,46 @@ import Testing
         #expect(ColorDepth.detect(["TERM": "xterm-256color", "COLORTERM": "truecolor", "NO_COLOR": "1"]) == .none)
         #expect(ColorDepth.detect(["TERM": "dumb"]) == .none && ColorDepth.detect([:]) == .none)
     }
+
+    @Test func outputNeverWaitsForTheTerminal() {
+        var backlog = OutputBacklog()
+        var taken: [UInt8] = []
+        // A terminal that takes everything.
+        backlog.add("hello")
+        #expect(backlog.drain { taken.append(contentsOf: $0); return $0.count } == .empty && backlog.isEmpty && taken == Array("hello".utf8))
+        // One that takes three bytes at a time, and then no more for now: the rest is kept, in order.
+        backlog.add("abcdefgh")
+        var room = 2
+        let slow: (UnsafeRawBufferPointer) -> Int = { bytes in
+            guard room > 0 else {
+                errno = EAGAIN
+                return -1
+            }
+            room -= 1
+            let count = min(3, bytes.count)
+            taken.append(contentsOf: bytes.prefix(count))
+            return count
+        }
+        taken = []
+        #expect(backlog.drain(slow) == .waiting && backlog.count == 2 && taken == Array("abcdef".utf8))
+        backlog.add("ij")
+        room = 5
+        #expect(backlog.drain(slow) == .empty && taken == Array("abcdefghij".utf8))
+        // An interrupted write is tried again; a terminal that is gone ends it, with nothing kept.
+        backlog.add("xyz")
+        var interrupted = false
+        #expect(backlog.drain { bytes in
+            if !interrupted {
+                interrupted = true
+                errno = EINTR
+                return -1
+            }
+            return bytes.count
+        } == .empty)
+        backlog.add("lost")
+        #expect(backlog.drain { _ in
+            errno = EIO
+            return -1
+        } == .failed && backlog.isEmpty)
+    }
 }

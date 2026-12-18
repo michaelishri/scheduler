@@ -37,6 +37,7 @@ public final class TUIRunner {
             self?.schedule()
         }
         terminal.onResize = { [weak self] in self?.schedule() }
+        terminal.onCaughtUp = { [weak self] in self?.schedule() }
         // Asked to end from outside: there is nobody to ask, so it ends.
         terminal.onTerminate = { [weak self] in self?.app.onQuit?() }
         terminal.enter()
