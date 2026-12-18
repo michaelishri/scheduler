@@ -79,8 +79,13 @@ MainActor.assumeIsolated {
         }
         return LocalSession(engine: engine, lock: lock, me: me, controlPath: path)
     }
-    let model = TUIModel(keeper: keeper, settings: settings, locations: locations)
+    let model = TUIModel(keeper: keeper, settings: settings, locations: locations, version: version)
     let app = TUIApp(model: model)
+    // The command MCP clients launch sits beside this one, in the app or in a build folder.
+    if let beside = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("scheduler-mcp"),
+       FileManager.default.isExecutableFile(atPath: beside.path) {
+        app.mcpCommandPath = beside.path
+    }
     let runner = TUIRunner(app: app, terminal: terminal)
 
     app.onQuit = {

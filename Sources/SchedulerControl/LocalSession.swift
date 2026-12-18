@@ -19,7 +19,10 @@ public final class LocalSession: SchedulerSession, ControlHost {
     public let owner: Participant
     public var isOwner: Bool { true }
     public private(set) var isOver = false
-    public var services = Services()
+    public var services = Services() {
+        // The copies connected to this one are told about MCP from here on, as it changes.
+        didSet { server?.noteHostChanged() }
+    }
     /// False in tests that reload by hand.
     public var watchesFolder = true
 

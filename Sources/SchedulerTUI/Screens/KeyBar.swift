@@ -58,6 +58,7 @@ extension TUIApp {
     func hints() -> [Hint] {
         if let hints = dialogHints() { return hints }
         if showsHelp { return [Hint("any key", "close")] }
+        if showsSettings { return settingsHints() }
         if let hints = textHints() { return hints }
         var hints: [Hint] = []
         switch focus {

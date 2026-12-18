@@ -64,6 +64,15 @@ public final class ControlServer {
         observe(watch)
     }
 
+    /// What the host reports is now read from somewhere new (its MCP server was set up after this
+    /// started): look again, and watch that too. Nothing while not listening.
+    public func noteHostChanged() {
+        guard listener != nil else { return }
+        watch += 1
+        refresh()
+        observe(watch)
+    }
+
     /// Stops taking new connections. The ones that are open stay open.
     ///
     /// This must happen before the lock is let go: the next owner puts its own socket at the same path.

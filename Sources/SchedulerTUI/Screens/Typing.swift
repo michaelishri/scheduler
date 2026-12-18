@@ -2,7 +2,7 @@ import Foundation
 import SchedulerControl
 import SchedulerCore
 
-// Parts of the screens that are still to come: Settings.
+// What the pages share about typing: a page that is typed in takes the keys before they are commands.
 extension TUIApp {
     /// Leaves whatever is being typed, without keeping it.
     func stopEditing() {
@@ -28,6 +28,4 @@ extension TUIApp {
         guard editing, focus == .detail, model.tab == .script, model.currentDocument != nil else { return nil }
         return [Hint("Ctrl-S", "save"), Hint("Ctrl-Z", "undo"), Hint("Ctrl-C", "copy"), Hint("Ctrl-V", "paste"), Hint("Esc", "done")]
     }
-    func openSettings() {}
-    func makeNewToken() {}
 }

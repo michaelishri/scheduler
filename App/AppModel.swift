@@ -250,7 +250,11 @@ final class AppModel {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if !self.readingSettings { self.control?.noteSettingsChanged() }
+                    if !self.readingSettings {
+                        // In the system's store before the other copies are told to read it.
+                        self.settings.flush()
+                        self.control?.noteSettingsChanged()
+                    }
                     self.watchSettings()
                 }
             }

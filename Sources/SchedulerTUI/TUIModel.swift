@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SchedulerControl
 import SchedulerCore
+import SchedulerMCP
 
 public enum DetailTab: String, CaseIterable, Sendable {
     case runs = "Runs"
@@ -68,10 +69,15 @@ public final class TUIModel {
     /// True while this model is deleting something itself, and will choose what to show next.
     private var deleting = false
 
-    public init(keeper: SessionKeeper, settings: AppSettings, locations: Engine.Locations) {
+    /// The MCP server, while this copy is the one that runs the jobs: agents reach whoever that is.
+    public private(set) var mcp: MCPService?
+    @ObservationIgnored private let version: String
+
+    public init(keeper: SessionKeeper, settings: AppSettings, locations: Engine.Locations, version: String = "dev") {
         self.keeper = keeper
         self.settings = settings
         self.locations = locations
+        self.version = version
         keeper.onSession = { [weak self] session in self?.adopt(session) }
     }
 
@@ -83,9 +89,69 @@ public final class TUIModel {
         session.onJobsChanged = { [weak self] in self?.repairSelection() }
         session.onSettingsChanged = { [weak self] in
             self?.settings.reload()
+            self?.applyMCPSettings()
             self?.onSettingsReloaded?()
         }
+        serve(session)
         repairSelection()
+    }
+
+    // MARK: MCP
+
+    /// The copy that runs the jobs also answers agents, as the app does. A session that only follows
+    /// another copy serves nothing: that copy does.
+    private func serve(_ session: any SchedulerSession) {
+        guard let local = session as? LocalSession else {
+            mcp = nil
+            return
+        }
+        let service = MCPService(engine: local.engine, access: MCPAccess(support: locations.support), version: version)
+        local.services.mcpStatus = {
+            let state: MCPStatus.State = switch service.state {
+            case .off: .off
+            case .starting: .starting
+            case .listening(let port): .listening(port: port)
+            case .failed(let why): .failed(why)
+            }
+            return MCPStatus(state: state, helperConnections: service.helperConnections)
+        }
+        local.services.newMCPToken = { service.newToken() }
+        local.services.shutdown = { service.shutdownNow() }
+        mcp = service
+        applyMCPSettings()
+    }
+
+    /// Starts or stops listening for agents, as the settings say. Only the copy that runs the jobs listens.
+    private func applyMCPSettings() {
+        mcp?.update(enabled: settings.mcpEnabled, port: settings.mcpPort)
+    }
+
+    /// How the MCP server of the copy that runs the jobs is doing.
+    public var mcpStatus: MCPStatus { session?.state.mcp ?? MCPStatus() }
+
+    /// The token HTTP clients send. Empty until MCP has been switched on once.
+    public var mcpToken: String {
+        if let mcp { return mcp.token }
+        let stored = try? String(contentsOf: MCPAccess(support: locations.support).tokenURL, encoding: .utf8)
+        return stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    public func setMCPEnabled(_ enabled: Bool) {
+        guard settings.mcpEnabled != enabled else { return }
+        settings.mcpEnabled = enabled
+        applyMCPSettings()
+        shareSettings()
+    }
+
+    public func setMCPPort(_ port: Int) {
+        guard settings.mcpPort != port else { return }
+        settings.mcpPort = port
+        applyMCPSettings()
+        shareSettings()
+    }
+
+    public func newMCPToken() {
+        act("A new token could not be made.") { try await $0.newMCPToken() }
     }
 
     /// The preferences were read again because another copy changed them.
@@ -204,6 +270,7 @@ public final class TUIModel {
 
     /// A preference all copies share was changed here: the others are told to read it again.
     public func shareSettings() {
+        settings.flush()
         guard let session, !session.isOver else { return }
         Task { @MainActor in try? await session.settingsChanged() }
     }

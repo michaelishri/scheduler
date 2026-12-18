@@ -27,6 +27,7 @@ public final class TUIRunner {
             self?.terminal.invalidate()
             self?.schedule()
         }
+        app.externalEditor = Self.editorCommand(ProcessInfo.processInfo.environment)
         app.copyText = { text in Self.run("/usr/bin/pbcopy", [], input: text) }
         app.pasteText = { Self.output("/usr/bin/pbpaste", []) }
         app.reveal = { url in Self.run("/usr/bin/open", ["-R", url.path]) }

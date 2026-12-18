@@ -29,7 +29,7 @@ let package = Package(
         // How copies of Scheduler work together: one runs the jobs, the others are its clients.
         .target(name: "SchedulerControl", dependencies: ["SchedulerCore"]),
         // The terminal version of Scheduler.
-        .target(name: "SchedulerTUI", dependencies: ["SchedulerCore", "SchedulerControl"]),
+        .target(name: "SchedulerTUI", dependencies: ["SchedulerCore", "SchedulerControl", "SchedulerMCP"]),
         // The command an MCP client launches: it joins the client to the running app.
         .executableTarget(name: "scheduler-mcp", dependencies: ["SchedulerCore"]),
         // The command people type: `scheduler`. Named apart from the app, whose file is "Scheduler".
@@ -44,7 +44,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SchedulerTUITests",
-            dependencies: ["SchedulerTUI", "SchedulerControl", "SchedulerCore"]
+            dependencies: ["SchedulerTUI", "SchedulerControl", "SchedulerCore", "SchedulerMCP"]
         ),
         .testTarget(
             name: "SchedulerMCPTests",

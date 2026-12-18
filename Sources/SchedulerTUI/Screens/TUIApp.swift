@@ -1,6 +1,7 @@
 import Foundation
 import SchedulerControl
 import SchedulerCore
+import SchedulerMCP
 
 /// The terminal version's screens. It draws them into a frame of cells and acts on keys, clicks
 /// and pastes; it knows nothing of a real terminal, so tests drive it and read the frames as text.
@@ -67,6 +68,18 @@ public final class TUIApp {
     /// What is on the clipboard, for Ctrl-V in the editor.
     public var pasteText: () -> String? = { nil }
 
+    // The Settings page: which of its pages, the line the keys are on, and the port being typed.
+    public var showsSettings = false
+    public var settingsTab = SettingsTab.general
+    var settingsItem = ""
+    var settingsTop = 0
+    var settingsEdit: LineField?
+    var settingsRoute = ClientSetup.Route.command
+    /// Where the `scheduler-mcp` command is, for the lines clients are set up with.
+    public var mcpCommandPath = "/Applications/Scheduler.app/Contents/MacOS/scheduler-mcp"
+    /// The program that opens files for editing outside Scheduler, as the shell names it. Nil for the system's choice.
+    public var externalEditor: String?
+
     // The question on screen, if any: which answer is highlighted and what has been typed.
     var localDialog: LocalDialog?
     var dialogID: String?
@@ -116,6 +129,9 @@ public final class TUIApp {
         onDrag("edge") { [weak self] point in self?.resizeSidebar(to: point.x) }
         drawDetail(Rect(x: side + 1, y: 0, width: width - side - 1, height: body.height).inset(left: 1, right: 1))
         drawKeyBar(Rect(x: 0, y: height - 1, width: width, height: 1))
+        if showsSettings { drawSettings() }
+        // Drawn again over the page, which covered it.
+        if showsSettings { drawKeyBar(Rect(x: 0, y: height - 1, width: width, height: 1)) }
         if showsHelp { drawHelp() }
         drawDialog()
         return frame
@@ -298,6 +314,10 @@ public final class TUIApp {
             showsHelp = false
             return
         }
+        if showsSettings {
+            settingsKey(press)
+            return
+        }
         if textKey(press) { return }
         if focus == .sidebar ? sidebarKey(press) : detailKey(press) { return }
         globalKey(press)
@@ -305,6 +325,10 @@ public final class TUIApp {
 
     private func paste(_ text: String) {
         if dialogPaste(text) { return }
+        if showsSettings {
+            settingsPaste(text)
+            return
+        }
         _ = textPaste(text)
     }
 

@@ -164,6 +164,12 @@ public final class AppSettings {
         if mcpPort != stored.mcpPort { mcpPort = stored.mcpPort }
     }
 
+    /// Hands what was changed here to the system's store now, so that a copy told to read the
+    /// preferences again finds it there.
+    public func flush() {
+        defaults.synchronize()
+    }
+
     private func refreshFromDefaults() {
         let stored = defaults.object(forKey: Key.menuBarIcon) as? Bool ?? true
         if stored != showMenuBarIcon { showMenuBarIcon = stored }
