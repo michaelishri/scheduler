@@ -1,27 +1,29 @@
 import Darwin
 import Foundation
-import SchedulerCore
 
-/// Listens on a Unix socket that only this user can reach. The `scheduler-mcp` command connects to
-/// it, so an MCP client that launches that command talks to the running app.
-final class SocketListener: @unchecked Sendable {
-    struct StartError: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
+/// Listens on a Unix socket that only this user can reach.
+///
+/// Two things use one: the `scheduler-mcp` command connects to the running app through it, so an MCP
+/// client that launches that command talks to the app; and other copies of Scheduler reach the one
+/// that is running the jobs through it (see `OwnerLock`).
+public final class SocketListener: @unchecked Sendable {
+    public struct StartError: LocalizedError {
+        public let message: String
+        public var errorDescription: String? { message }
     }
 
-    let path: String
+    public let path: String
     /// Called with each new connection's descriptor. Whoever takes it closes it.
     private let accept: @Sendable (Int32) -> Void
-    private let queue = DispatchQueue(label: "cc.mishri.scheduler.mcp.socket")
+    private let queue = DispatchQueue(label: "cc.mishri.scheduler.socket")
     private var source: DispatchSourceRead?
 
-    init(path: String, accept: @escaping @Sendable (Int32) -> Void) {
+    public init(path: String, accept: @escaping @Sendable (Int32) -> Void) {
         self.path = path
         self.accept = accept
     }
 
-    func start() throws {
+    public func start() throws {
         guard var address = MCPAccess.socketAddress(path) else { throw StartError(message: "The socket’s path is too long: \(path)") }
         let folder = (path as NSString).deletingLastPathComponent
         do {
@@ -72,7 +74,7 @@ final class SocketListener: @unchecked Sendable {
         self.source = source
     }
 
-    func stop() {
+    public func stop() {
         guard let source else { return }
         // The file goes now, not when the cancelling is done: a listener started straight after this
         // one puts its own file at the same path.

@@ -250,4 +250,34 @@ import Testing
         #expect(again.editorWrapsLines && !again.editorShowsLineNumbers && again.editorAppearance == .dark)
         #expect(again.externalEditorURL?.path == "/Applications/Xcode.app")
     }
+
+    /// Another copy of Scheduler changed the preferences: this one reads them again.
+    @Test func reloadPicksUpWhatAnotherCopyStored() {
+        let name = "scheduler-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let mine = AppSettings(defaults: defaults), theirs = AppSettings(defaults: UserDefaults(suiteName: name)!)
+
+        theirs.editorTabWidth = 8
+        theirs.editorWrapsLines = true
+        theirs.mcpEnabled = true
+        theirs.mcpPort = 4567
+        theirs.collapsedGroups = ["nightly"]
+        theirs.externalEditorPath = "/Applications/Xcode.app"
+        #expect(mine.editorTabWidth == 4 && !mine.mcpEnabled)
+
+        // Only what differs is touched, so only that is redrawn.
+        nonisolated(unsafe) var touched: [String] = []
+        withObservationTracking { _ = mine.editorFontSize } onChange: { touched.append("font size") }
+        withObservationTracking { _ = mine.editorTabWidth } onChange: { touched.append("tab width") }
+        mine.reload()
+        #expect(mine.editorTabWidth == 8 && mine.editorWrapsLines && mine.mcpEnabled && mine.mcpPort == 4567)
+        #expect(mine.collapsedGroups == ["nightly"] && mine.externalEditorPath == "/Applications/Xcode.app")
+        #expect(mine.editorFontSize == 12 && mine.editorShowsLineNumbers)
+        #expect(touched == ["tab width"])
+
+        // Reading again changes nothing, and nothing read is lost by it.
+        mine.reload()
+        #expect(AppSettings(defaults: defaults).editorTabWidth == 8)
+    }
 }

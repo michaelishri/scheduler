@@ -100,14 +100,23 @@ public struct MCPAccess: Sendable {
     /// The longest path a Unix socket can have here, without its closing zero byte.
     static let longestSocketPath = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
 
-    /// The socket's path: in the support folder, or, when that path is too long for a socket,
+    /// The socket the `scheduler-mcp` command reaches the app through.
+    public var socketPath: String { socketPath(named: "mcp") }
+
+    /// The socket other copies of Scheduler reach the one running the jobs through (see `OwnerLock`).
+    /// Unlike the MCP socket it is there whenever Scheduler is running: it lets this user's own
+    /// copies of Scheduler work together, and they can already change every job file.
+    public var controlSocketPath: String { socketPath(named: "control") }
+
+    /// A socket's path: in the support folder, or, when that path is too long for a socket,
     /// in a folder of this user's own under /tmp, named after the support folder.
-    public var socketPath: String {
-        let preferred = support.appendingPathComponent("mcp.sock").path
+    private func socketPath(named name: String) -> String {
+        let preferred = support.appendingPathComponent(name + ".sock").path
         if preferred.utf8.count <= Self.longestSocketPath { return preferred }
-        // FNV-1a: the same name every time, for the app and the command alike.
+        // FNV-1a: the same name every time, for every program that looks for it.
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in support.path.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
-        return "/tmp/scheduler-mcp-\(getuid())/\(String(hash, radix: 16)).sock"
+        let file = String(hash, radix: 16) + (name == "mcp" ? "" : "-" + name)
+        return "/tmp/scheduler-mcp-\(getuid())/\(file).sock"
     }
 }

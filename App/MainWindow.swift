@@ -1,3 +1,4 @@
+import SchedulerControl
 import SchedulerCore
 import SwiftUI
 
@@ -30,7 +31,10 @@ struct MainWindow: View {
 
     private var detail: some View {
         Group {
-            if model.engine.jobs.entries.isEmpty, model.engine.jobs.groups.isEmpty {
+            if !model.isStarted {
+                // Another copy of Scheduler still has the schedule; the question about it is on top.
+                Color.clear
+            } else if model.engine.jobs.entries.isEmpty, model.engine.jobs.groups.isEmpty {
                 NoJobs()
                     .frame(maxHeight: .infinity)
             } else if let entry = model.selectedEntry {
@@ -53,7 +57,9 @@ struct MainWindow: View {
     /// The question in front of the window, if one is waiting for an answer.
     @ViewBuilder private var dialog: some View {
         @Bindable var model = model
-        if let entry = model.deleteCandidate {
+        if let prompt = model.takeoverPrompt {
+            TakeoverCard(prompt: prompt)
+        } else if let entry = model.deleteCandidate {
             DialogCard(
                 title: "Delete “\(entry.job.name)”?",
                 message: deleteMessage(entry),
@@ -187,5 +193,71 @@ struct NoJobs: View {
                 .buttonStyle(FilledButtonStyle())
         }
         .padding(24)
+    }
+}
+
+/// The question asked when this app opens while a terminal version of Scheduler is running jobs.
+/// The app takes the schedule over; this is about what happens to the jobs that are running.
+struct TakeoverCard: View {
+    @Environment(AppModel.self) private var model
+    let prompt: TakeoverPrompt
+
+    var body: some View {
+        // Nothing to cancel to: the question has to be answered.
+        DialogCard(title: title, message: message, cancel: {}) {
+            switch prompt {
+            case .busy:
+                Button("Quit") { model.answerTakeover(.quit) }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                Button("Stop and take over") { model.answerTakeover(.stopNow) }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                Button("Wait") { model.answerTakeover(.wait) }
+                    .buttonStyle(FilledButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+            case .waiting:
+                Button("Quit") { model.answerTakeover(.quit) }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                Button("Stop and take over") { model.answerTakeover(.stopNow) }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+            case .unreachable:
+                Button("Quit") { model.answerTakeover(.quit) }
+                    .buttonStyle(OutlineButtonStyle(horizontal: 14))
+                Button("Try again") { model.answerTakeover(.wait) }
+                    .buttonStyle(FilledButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+            case .failed:
+                Button("Quit") { model.answerTakeover(.quit) }
+                    .buttonStyle(FilledButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var title: String {
+        switch prompt {
+        case .busy(let running):
+            running == 1 ? "A job is running in the terminal" : "\(running) jobs are running in the terminal"
+        case .waiting(let running):
+            running == 1 ? "Waiting for the job to finish" : "Waiting for \(running) jobs to finish"
+        case .unreachable:
+            "Another copy of Scheduler is not answering"
+        case .failed:
+            "Scheduler cannot take over the schedule"
+        }
+    }
+
+    private var message: String {
+        switch prompt {
+        case .busy(let running):
+            "The terminal version of Scheduler has the schedule, and this app takes it over. "
+                + (running == 1 ? "Wait for its job to finish, or stop it now?" : "Wait for its jobs to finish, or stop them now?")
+        case .waiting(let running):
+            "This app takes the schedule over as soon as "
+                + (running == 1 ? "the job in the terminal version has finished." : "the jobs in the terminal version have finished.")
+        case .unreachable:
+            "It has the schedule, so this app cannot run the jobs. If it is stuck, quit it and try again."
+        case .failed(let why):
+            why
+        }
     }
 }

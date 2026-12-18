@@ -7,9 +7,9 @@ public enum JobStatus: Equatable, Sendable {
 }
 
 /// A group being run, in order or all together: where it has got to.
-public struct GroupRun: Equatable, Sendable {
+public struct GroupRun: Equatable, Sendable, Codable {
     /// One job after another, or every job at once.
-    public enum Mode: String, Sendable { case inOrder, together }
+    public enum Mode: String, Sendable, Codable { case inOrder, together }
 
     public let groupID: String
     public let mode: Mode
@@ -107,7 +107,7 @@ public final class Engine {
         let clock = clock ?? SystemClock()
         now = { clock.now }
         jobs = JobStore(directory: locations.jobs, cacheDirectory: locations.support.appendingPathComponent("last-valid"))
-        runs = RunStore(root: locations.support.appendingPathComponent("runs"))
+        runs = RunStore(root: RunStore.root(support: locations.support))
         scheduler = Scheduler(clock: clock, calendar: calendar)
         runner = JobRunner(store: runs, now: { clock.now })
 
@@ -321,6 +321,9 @@ public final class Engine {
 
     /// The clock or time zone was changed by hand.
     public func clockDidChange() { scheduler.clockChanged() }
+
+    /// True when no job and no group is being run.
+    public var isIdle: Bool { runner.running.isEmpty && groupRuns.isEmpty }
 
     /// The app is quitting.
     public func shutdown() {

@@ -80,21 +80,18 @@ public final class AppSettings {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        showMenuBarIcon = defaults.object(forKey: Key.menuBarIcon) as? Bool ?? true
-        let size = defaults.object(forKey: Key.fontSize) as? Double ?? 12
-        editorFontSize = min(max(size, 9), 28)
-        let tab = defaults.object(forKey: Key.tabWidth) as? Int ?? 4
-        editorTabWidth = (1...16).contains(tab) ? tab : 4
-        editorWrapsLines = defaults.object(forKey: Key.wrap) as? Bool ?? false
-        editorShowsLineNumbers = defaults.object(forKey: Key.lineNumbers) as? Bool ?? true
-        editorAppearance = (defaults.string(forKey: Key.appearance)).flatMap(Appearance.init(rawValue:)) ?? .system
-        externalEditorPath = defaults.string(forKey: Key.externalEditor)
-        collapsedGroups = Set(defaults.stringArray(forKey: Key.collapsedGroups) ?? [])
-        let width = defaults.object(forKey: Key.sidebarWidth) as? Double ?? Self.defaultSidebarWidth
-        sidebarWidth = width.isFinite ? max(width, Self.minSidebarWidth) : Self.defaultSidebarWidth
-        mcpEnabled = defaults.object(forKey: Key.mcpEnabled) as? Bool ?? false
-        let port = defaults.object(forKey: Key.mcpPort) as? Int ?? Self.defaultMCPPort
-        mcpPort = (1024...65535).contains(port) ? port : Self.defaultMCPPort
+        let stored = Stored(defaults)
+        showMenuBarIcon = stored.showMenuBarIcon
+        editorFontSize = stored.editorFontSize
+        editorTabWidth = stored.editorTabWidth
+        editorWrapsLines = stored.editorWrapsLines
+        editorShowsLineNumbers = stored.editorShowsLineNumbers
+        editorAppearance = stored.editorAppearance
+        externalEditorPath = stored.externalEditorPath
+        collapsedGroups = stored.collapsedGroups
+        sidebarWidth = stored.sidebarWidth
+        mcpEnabled = stored.mcpEnabled
+        mcpPort = stored.mcpPort
 
         // The menu bar preference can also be changed from outside this object (macOS does so when
         // the icon is dragged off the menu bar), so follow the stored value.
@@ -103,6 +100,57 @@ public final class AppSettings {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshFromDefaults() }
         }
+    }
+
+    /// The preferences as they are stored, with anything out of range put right.
+    private struct Stored {
+        var showMenuBarIcon: Bool
+        var editorFontSize: Double
+        var editorTabWidth: Int
+        var editorWrapsLines: Bool
+        var editorShowsLineNumbers: Bool
+        var editorAppearance: Appearance
+        var externalEditorPath: String?
+        var collapsedGroups: Set<String>
+        var sidebarWidth: Double
+        var mcpEnabled: Bool
+        var mcpPort: Int
+
+        init(_ defaults: UserDefaults) {
+            showMenuBarIcon = defaults.object(forKey: Key.menuBarIcon) as? Bool ?? true
+            let size = defaults.object(forKey: Key.fontSize) as? Double ?? 12
+            editorFontSize = min(max(size, 9), 28)
+            let tab = defaults.object(forKey: Key.tabWidth) as? Int ?? 4
+            editorTabWidth = (1...16).contains(tab) ? tab : 4
+            editorWrapsLines = defaults.object(forKey: Key.wrap) as? Bool ?? false
+            editorShowsLineNumbers = defaults.object(forKey: Key.lineNumbers) as? Bool ?? true
+            editorAppearance = (defaults.string(forKey: Key.appearance)).flatMap(Appearance.init(rawValue:)) ?? .system
+            externalEditorPath = defaults.string(forKey: Key.externalEditor)
+            collapsedGroups = Set(defaults.stringArray(forKey: Key.collapsedGroups) ?? [])
+            let width = defaults.object(forKey: Key.sidebarWidth) as? Double ?? AppSettings.defaultSidebarWidth
+            sidebarWidth = width.isFinite ? max(width, AppSettings.minSidebarWidth) : AppSettings.defaultSidebarWidth
+            mcpEnabled = defaults.object(forKey: Key.mcpEnabled) as? Bool ?? false
+            let port = defaults.object(forKey: Key.mcpPort) as? Int ?? AppSettings.defaultMCPPort
+            mcpPort = (1024...65535).contains(port) ? port : AppSettings.defaultMCPPort
+        }
+    }
+
+    /// Reads every preference again: another copy of Scheduler changed them (the app and the terminal
+    /// version share them). Only what differs is touched, so nothing is redrawn or stored for no reason.
+    public func reload() {
+        defaults.synchronize()
+        let stored = Stored(defaults)
+        if showMenuBarIcon != stored.showMenuBarIcon { showMenuBarIcon = stored.showMenuBarIcon }
+        if editorFontSize != stored.editorFontSize { editorFontSize = stored.editorFontSize }
+        if editorTabWidth != stored.editorTabWidth { editorTabWidth = stored.editorTabWidth }
+        if editorWrapsLines != stored.editorWrapsLines { editorWrapsLines = stored.editorWrapsLines }
+        if editorShowsLineNumbers != stored.editorShowsLineNumbers { editorShowsLineNumbers = stored.editorShowsLineNumbers }
+        if editorAppearance != stored.editorAppearance { editorAppearance = stored.editorAppearance }
+        if externalEditorPath != stored.externalEditorPath { externalEditorPath = stored.externalEditorPath }
+        if collapsedGroups != stored.collapsedGroups { collapsedGroups = stored.collapsedGroups }
+        if sidebarWidth != stored.sidebarWidth { sidebarWidth = stored.sidebarWidth }
+        if mcpEnabled != stored.mcpEnabled { mcpEnabled = stored.mcpEnabled }
+        if mcpPort != stored.mcpPort { mcpPort = stored.mcpPort }
     }
 
     private func refreshFromDefaults() {

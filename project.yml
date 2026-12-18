@@ -19,6 +19,8 @@ targets:
         product: SchedulerCore
       - package: SchedulerPackage
         product: SchedulerMCP
+      - package: SchedulerPackage
+        product: SchedulerControl
       # The command MCP clients launch, put beside the app's own executable.
       - target: SchedulerMCPCommand
         embed: true

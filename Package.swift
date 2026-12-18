@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "SchedulerCore", targets: ["SchedulerCore"]),
         .library(name: "SchedulerMCP", targets: ["SchedulerMCP"]),
+        .library(name: "SchedulerControl", targets: ["SchedulerControl"]),
         .executable(name: "scheduler-mcp", targets: ["scheduler-mcp"]),
     ],
     dependencies: [
@@ -23,11 +24,17 @@ let package = Package(
             name: "SchedulerMCP",
             dependencies: ["SchedulerCore", .product(name: "MCP", package: "swift-sdk")]
         ),
+        // How copies of Scheduler work together: one runs the jobs, the others are its clients.
+        .target(name: "SchedulerControl", dependencies: ["SchedulerCore"]),
         // The command an MCP client launches: it joins the client to the running app.
         .executableTarget(name: "scheduler-mcp", dependencies: ["SchedulerCore"]),
         .testTarget(
             name: "SchedulerCoreTests",
             dependencies: ["SchedulerCore"]
+        ),
+        .testTarget(
+            name: "SchedulerControlTests",
+            dependencies: ["SchedulerControl", "SchedulerCore"]
         ),
         .testTarget(
             name: "SchedulerMCPTests",

@@ -2,7 +2,7 @@ import Foundation
 import Yams
 
 /// What is wrong with a job file, in words a person can act on.
-public struct JobFileError: Error, Equatable, Sendable, CustomStringConvertible {
+public struct JobFileError: Error, Equatable, Sendable, CustomStringConvertible, Codable {
     /// 1-based line in the file, when the problem can be pinned to one.
     public var line: Int?
     public var message: String

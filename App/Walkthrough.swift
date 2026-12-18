@@ -1,8 +1,59 @@
 #if DEBUG
 import AppKit
+import SchedulerControl
 import SchedulerCore
 import SchedulerMCP
 import SwiftUI
+
+/// Answers the questions a take-over asks, for checking one without anyone at the window.
+///
+/// With `SCHEDULER_HOME=<throwaway folder>`, `SCHEDULER_TAKEOVER=wait|stop|quit` is the answer when a
+/// terminal version is running jobs, and nothing is shown. `SCHEDULER_TAKEOVER_PICTURES=<folder>` also
+/// puts each question in the window and saves a picture of it there.
+@MainActor
+enum TakeoverScript {
+    static func answer(to prompt: TakeoverPrompt, model: AppModel) async -> Takeover.Choice? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let scripted = environment["SCHEDULER_TAKEOVER"], !(environment["SCHEDULER_HOME"] ?? "").isEmpty else { return nil }
+        if let folder = environment["SCHEDULER_TAKEOVER_PICTURES"], !folder.isEmpty {
+            model.showTakeoverPromptForPicture(prompt)
+            await picture(of: prompt, in: URL(fileURLWithPath: folder, isDirectory: true))
+        }
+        defer { model.showTakeoverPromptForPicture(nil) }
+        switch prompt {
+        case .busy:
+            return scripted == "stop" ? .stopNow : scripted == "quit" ? .quit : .wait
+        case .waiting:
+            // Nobody loses patience: until the jobs have ended.
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+            return .wait
+        case .unreachable, .failed:
+            return .quit
+        }
+    }
+
+    private static func picture(of prompt: TakeoverPrompt, in folder: URL) async {
+        let name = switch prompt {
+        case .busy: "takeover-busy"
+        case .waiting: "takeover-waiting"
+        case .unreachable: "takeover-unreachable"
+        case .failed: "takeover-failed"
+        }
+        var window: NSWindow?
+        for _ in 0..<50 {
+            window = NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && $0.contentView != nil && !($0 is NSPanel) }
+            if window != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        try? await Task.sleep(for: .milliseconds(700))
+        guard let window else { return }
+        window.displayIfNeeded()
+        guard let image = Walkthrough.capture(window), image.width > 16 else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+            .write(to: folder.appendingPathComponent(name + ".png"))
+    }
+}
 
 /// A self-driving check of the real app, for development only (not in release builds).
 ///
@@ -39,6 +90,18 @@ enum Walkthrough {
         let run = Run(model: model, output: URL(fileURLWithPath: output, isDirectory: true))
         run.writeSamples()
         current = run
+    }
+
+    /// A window exactly as the window server shows it. This is the app's own window, which an app
+    /// may read without the screen-recording permission. The call is looked up by name because the
+    /// current SDK no longer declares it.
+    static func capture(_ window: NSWindow) -> CGImage? {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        let capture = unsafeBitCast(symbol, to: Capture.self)
+        let onlyThisWindow: UInt32 = 1 << 3
+        let withoutShadowAtFullResolution: UInt32 = 1 | (1 << 3)
+        return capture(.null, onlyThisWindow, UInt32(window.windowNumber), withoutShadowAtFullResolution)?.takeRetainedValue()
     }
 
     static func runIfRequested(model: AppModel, delegate: AppDelegate) {
@@ -833,14 +896,7 @@ enum Walkthrough {
         /// The window exactly as the window server shows it. This is the app's own window, which an
         /// app may read without the screen-recording permission. The call is looked up by name because
         /// the current SDK no longer declares it.
-        func screenshot(_ window: NSWindow) -> CGImage? {
-            typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-            guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
-            let capture = unsafeBitCast(symbol, to: Capture.self)
-            let onlyThisWindow: UInt32 = 1 << 3
-            let withoutShadowAtFullResolution: UInt32 = 1 | (1 << 3)
-            return capture(.null, onlyThisWindow, UInt32(window.windowNumber), withoutShadowAtFullResolution)?.takeRetainedValue()
-        }
+        func screenshot(_ window: NSWindow) -> CGImage? { Walkthrough.capture(window) }
 
         func picture(_ name: String, of target: NSWindow? = nil) async {
             await pause(0.7)

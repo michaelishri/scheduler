@@ -254,6 +254,14 @@ public final class RunStore {
     private func metaURL(_ jobID: String, _ id: String) -> URL { folder(jobID).appendingPathComponent(id + ".json") }
     public func logURL(_ jobID: String, _ id: String) -> URL { folder(jobID).appendingPathComponent(id + ".log") }
 
+    /// Where runs are kept under a support folder.
+    public static func root(support: URL) -> URL { support.appendingPathComponent("runs") }
+
+    /// A run's log, for a copy of Scheduler that reads the output while another copy runs the job.
+    public static func logURL(support: URL, job jobID: String, run id: String) -> URL {
+        root(support: support).appendingPathComponent(jobID, isDirectory: true).appendingPathComponent(id + ".log")
+    }
+
     private func save(_ record: RunRecord) {
         guard let data = try? Self.encoder.encode(record) else { return }
         try? files.createDirectory(at: folder(record.jobID), withIntermediateDirectories: true)

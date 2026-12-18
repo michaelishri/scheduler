@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SchedulerControl
 import SchedulerCore
 import SchedulerMCP
 
@@ -51,6 +52,18 @@ struct NamePrompt: Equatable {
     }
 }
 
+/// What the window asks while another copy of Scheduler still has the schedule.
+enum TakeoverPrompt: Equatable {
+    /// A terminal version is running this many jobs: wait for them, stop them, or quit?
+    case busy(running: Int)
+    /// Waiting for those jobs to end.
+    case waiting(running: Int)
+    /// The other copy holds the schedule but does not answer.
+    case unreachable
+    /// It could not be taken over, with why.
+    case failed(String)
+}
+
 /// Everything the windows share: the engine plus what is selected and shown.
 @MainActor
 @Observable
@@ -61,6 +74,17 @@ final class AppModel {
     let settings: AppSettings
     /// The MCP server, through which agents see and change jobs when that is switched on.
     let mcp: MCPService
+    /// Held while this app is the copy of Scheduler that runs the jobs.
+    let lock: OwnerLock
+    /// What terminal versions of Scheduler connect to while the app runs the jobs.
+    private(set) var control: ControlServer?
+    /// True once this app runs the jobs. Until then another copy may still have them.
+    private(set) var isStarted = false
+    /// The question to answer before this app can take the jobs over from another copy.
+    private(set) var takeoverPrompt: TakeoverPrompt?
+    @ObservationIgnored private var takeoverAnswer: CheckedContinuation<Takeover.Choice, Never>?
+    /// True while the preferences are being read again because another copy changed them.
+    @ObservationIgnored private var readingSettings = false
     /// The job or group in the main pane.
     var shown: Shown?
     var sidebar: SidebarMode = .groups
@@ -86,11 +110,19 @@ final class AppModel {
         settings = AppSettings(defaults: Self.defaults)
         mcp = MCPService(
             engine: engine, access: MCPAccess(support: engine.locations.support),
-            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+            version: Self.version
         )
+        lock = OwnerLock(support: engine.locations.support)
         // Jobs also change from outside the window: on disk, or through an agent connected over MCP.
-        engine.onMoved = { [weak self] old, new in self?.moved(old, to: new) }
+        engine.onMoved = { [weak self] old, new in
+            self?.moved(old, to: new)
+            self?.control?.noteMoved(old: old, new: new)
+        }
         engine.onJobsChanged = { [weak self] in self?.repairSelection() }
+    }
+
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     /// Preferences live in the app's own defaults, except when a throwaway `SCHEDULER_HOME` is in use:
@@ -103,19 +135,126 @@ final class AppModel {
         return (domain == MCPAccess.appPreferencesDomain ? nil : UserDefaults(suiteName: domain)) ?? .standard
     }
 
+    /// Starts running the jobs. The lock must be this app's by now (see `takeOver`).
     func start() {
         engine.start()
+        isStarted = true
         applyMCPSettings()
         if shown == nil {
             shown = engine.jobs.entries.first.map { .job($0.id) } ?? engine.jobs.groups.first.map { .group($0.id) }
         }
+        let server = ControlServer(
+            engine: engine, path: mcp.access.controlSocketPath,
+            owner: Participant(kind: OwnerLock.app, version: Self.version), host: self
+        )
+        // Without it the app works as before; only terminal versions cannot join it.
+        if (try? server.start()) != nil { control = server }
+        watchSettings()
     }
+
+    /// The app is quitting: stops the jobs and lets another copy have the schedule.
+    func shutdown() {
+        mcp.shutdownNow()
+        // In this order: the socket goes before the lock, so the next owner's is never removed.
+        control?.stop(.quitting)
+        control = nil
+        engine.shutdown()
+        lock.release()
+    }
+
+    /// True when a terminal version is connected, and so will carry on with the schedule after this app quits.
+    var terminalIsConnected: Bool {
+        control?.participants.contains { $0.kind == OwnerLock.terminal } == true
+    }
+
+    // MARK: Taking over
+
+    /// Gets the schedule from the copy of Scheduler that has it. False when this app should quit instead.
+    func takeOver() async -> Bool {
+        let takeover = Takeover(
+            lock: lock, path: mcp.access.controlSocketPath,
+            me: Participant(kind: OwnerLock.app, version: Self.version)
+        )
+        let outcome = await takeover.run(Takeover.Prompts(
+            busy: { [self] count in await ask(.busy(running: count)) },
+            waiting: { [self] count in await ask(.waiting(running: count)) },
+            unreachable: { [self] in await ask(.unreachable) == .wait }
+        ))
+        switch outcome {
+        case .owner:
+            return true
+        case .otherApp(let pid):
+            // This app, opened a second time: show the one that is already open.
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            return false
+        case .declined:
+            return false
+        case .failed(let why):
+            _ = await ask(.failed(why))
+            return false
+        }
+    }
+
+    /// Puts a question in the window and waits for its answer. Cancelling the task takes the question away.
+    private func ask(_ prompt: TakeoverPrompt) async -> Takeover.Choice {
+        #if DEBUG
+        // For checking a hand-over without anyone at the window.
+        if let scripted = await TakeoverScript.answer(to: prompt, model: self) { return scripted }
+        #endif
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                takeoverAnswer?.resume(returning: .wait)
+                takeoverAnswer = continuation
+                takeoverPrompt = prompt
+                NSApp.activate()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.takeoverPrompt == prompt else { return }
+                self.answerTakeover(.wait)
+            }
+        }
+    }
+
+    func answerTakeover(_ choice: Takeover.Choice) {
+        takeoverPrompt = nil
+        takeoverAnswer?.resume(returning: choice)
+        takeoverAnswer = nil
+    }
+
+    #if DEBUG
+    /// Puts a question in the window without anyone waiting for its answer, for a picture of it.
+    func showTakeoverPromptForPicture(_ prompt: TakeoverPrompt?) { takeoverPrompt = prompt }
+    #endif
 
     // MARK: MCP
 
     /// Starts or stops listening for agents, as the settings say.
     func applyMCPSettings() {
+        // Not before this app has the schedule: agents must not reach an engine that has not started.
+        guard isStarted else { return }
         mcp.update(enabled: settings.mcpEnabled, port: settings.mcpPort)
+    }
+
+    /// Tells terminal versions when a preference they share with the app changes here.
+    private func watchSettings() {
+        withObservationTracking {
+            _ = settings.editorTabWidth
+            _ = settings.editorWrapsLines
+            _ = settings.editorShowsLineNumbers
+            _ = settings.externalEditorPath
+            _ = settings.collapsedGroups
+            _ = settings.mcpEnabled
+            _ = settings.mcpPort
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if !self.readingSettings { self.control?.noteSettingsChanged() }
+                    self.watchSettings()
+                }
+            }
+        }
     }
 
     /// The `scheduler-mcp` command inside this app, which MCP clients launch.
@@ -231,6 +370,7 @@ final class AppModel {
 
     /// Makes a new job, on its own or at the end of a group, and opens its settings.
     func newJob(in groupID: String? = nil) {
+        guard isStarted else { return }
         do {
             let job = try engine.jobs.create(in: groupID)
             selection = job.id
@@ -369,6 +509,7 @@ final class AppModel {
     // MARK: Names
 
     func askForNewGroup(moving jobID: String? = nil) {
+        guard isStarted else { return }
         namePrompt = NamePrompt(purpose: .newGroup(moving: jobID), text: "New group")
     }
 
@@ -435,6 +576,7 @@ final class AppModel {
 
     /// Looks at every open script and the jobs folder again, in case a change notice was missed.
     func refreshFromDisk() {
+        guard isStarted else { return }
         engine.jobs.reload()
         for document in documents.values { document.diskChanged() }
     }
@@ -474,4 +616,34 @@ final class AppModel {
             alertMessage = "No app could be found to open \(url.lastPathComponent)."
         }
     }
+}
+
+extension AppModel: ControlHost {
+    var mcpStatus: MCPStatus {
+        let state: MCPStatus.State = switch mcp.state {
+        case .off: .off
+        case .starting: .starting
+        case .listening(let port): .listening(port: port)
+        case .failed(let why): .failed(why)
+        }
+        return MCPStatus(state: state, helperConnections: mcp.helperConnections)
+    }
+
+    /// A terminal version changed the preferences it shares with the app.
+    func settingsChanged() {
+        readingSettings = true
+        settings.reload()
+        applyMCPSettings()
+        // The change notice for what was just read arrives a moment later; it must not be sent back.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.readingSettings = false } }
+    }
+
+    func newMCPToken() { mcp.newToken() }
+
+    /// The app is the copy that takes the schedule over, never the one that gives it up.
+    var allowsHandover: Bool { false }
+
+    func resign() {}
+
+    func resigned() {}
 }

@@ -31,7 +31,7 @@ public enum Weekday: String, CaseIterable, Sendable, Codable, Comparable {
 }
 
 /// A wall-clock time, 24-hour.
-public struct TimeOfDay: Equatable, Hashable, Sendable {
+public struct TimeOfDay: Equatable, Hashable, Sendable, Codable {
     public var hour: Int
     public var minute: Int
 
@@ -59,7 +59,7 @@ private extension Character {
 }
 
 /// When a job runs.
-public enum Schedule: Equatable, Sendable {
+public enum Schedule: Equatable, Sendable, Codable {
     /// Every so many minutes, aligned to the clock from midnight.
     case every(minutes: Int)
     /// At a time of day. An empty set of days means every day.
@@ -72,7 +72,7 @@ public enum Schedule: Equatable, Sendable {
 ///
 /// A job on its own lives in its own file, and `id` is that file's name without ".yaml".
 /// A job in a group lives in the group's file, and `id` is "<group id>/<the job's id in that file>".
-public struct Job: Equatable, Sendable, Identifiable {
+public struct Job: Equatable, Sendable, Identifiable, Codable {
     public var id: String
     public var name: String
     /// The script path as written in the file; may start with "~".

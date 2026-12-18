@@ -1,4 +1,5 @@
 import AppKit
+import SchedulerControl
 import SchedulerCore
 import SwiftUI
 
@@ -43,12 +44,14 @@ struct SchedulerCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Job") { model.newJob() }
                 .keyboardShortcut("n")
+                .disabled(!model.isStarted)
             if let group = model.contextGroup, group.hasValidSettings {
                 Button("New Job in “\(group.name)”") { model.newJob(in: group.id) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
             }
             Button("New Group…") { model.askForNewGroup() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!model.isStarted)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save Script") { model.currentDocument.map { model.save($0) } }
@@ -136,6 +139,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         Walkthrough.prepare(model: model)
         #endif
+        // Only one copy of Scheduler runs the jobs. Almost always that is this app, at once.
+        if model.lock.acquire(as: OwnerLock.app) {
+            finishLaunching()
+            return
+        }
+        // Otherwise a terminal version has them, and hands them over; or this app was opened twice.
+        Task { @MainActor in
+            if await model.takeOver() {
+                finishLaunching()
+            } else {
+                quitWithoutAsking = true
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func finishLaunching() {
+        let model = AppModel.shared
         model.start()
 
         let workspace = NSWorkspace.shared.notificationCenter
@@ -161,8 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !quitWithoutAsking else { return .terminateNow }
         let model = AppModel.shared
+        // Before this app has the schedule there is nothing of its own to lose.
+        guard !quitWithoutAsking, model.isStarted else { return .terminateNow }
         let unsaved = model.unsavedDocuments
         if !unsaved.isEmpty {
             let alert = NSAlert()
@@ -187,14 +209,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard running > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = running == 1 ? "A job is still running." : "\(running) jobs are still running."
-        alert.informativeText = "Quitting stops them. Scheduled jobs do not run while Scheduler is not open."
+        alert.informativeText = model.terminalIsConnected
+            ? "Quitting stops them. The terminal version of Scheduler that is open carries on with the schedule."
+            : "Quitting stops them. Scheduled jobs do not run while Scheduler is not open."
         alert.addButton(withTitle: "Quit and Stop")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        AppModel.shared.mcp.shutdownNow()
-        AppModel.shared.engine.shutdown()
+        AppModel.shared.shutdown()
     }
 }

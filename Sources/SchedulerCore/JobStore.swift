@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// One job as the app sees it.
-public struct JobEntry: Identifiable, Equatable, Sendable {
+public struct JobEntry: Identifiable, Equatable, Sendable, Codable {
     public let id: String
     /// The settings in force: the file's, or the last valid ones while the file is broken.
     public var job: Job
@@ -17,7 +17,7 @@ public struct JobEntry: Identifiable, Equatable, Sendable {
 }
 
 /// One group of jobs as the app sees it.
-public struct GroupEntry: Identifiable, Equatable, Sendable {
+public struct GroupEntry: Identifiable, Equatable, Sendable, Codable {
     /// The group file's name without ".yaml".
     public let id: String
     public var name: String
