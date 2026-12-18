@@ -68,10 +68,13 @@ line. The Script tab edits it in place, with syntax colours for shell, Python, R
 ## Jobs
 
 A job is a file in `~/.config/scheduler/jobs/`. The file's name, without `.yaml`, is the job's id.
+A job made in the app gets the next free number as its id: `SCH-1`, `SCH-2` and so on. A number is
+not given out again after its job is deleted.
 
 ```yaml
 name: Renew certificates
 run: ~/scripts/renew-certs.sh
+args: [--all, "Jane Doe"]   # optional
 at: "09:30"        # or  every: 15m; leave both out for a job you start by hand
 days: [mon]        # optional, with "at": mon tue wed thu fri sat sun
 enabled: false     # optional, default true
@@ -81,6 +84,7 @@ enabled: false     # optional, default true
 |---|---|
 | `name` | What the job is called in the app. |
 | `run` | The script to run. `~` is your home folder. |
+| `args` | Arguments for the script, as a list. Each one is passed as it is written: no shell splits or expands it. In the app they are typed on one line, with quotes around an argument that has spaces. |
 | `at` | A time of day, 24-hour and in quotes. Runs every day unless `days` is given. |
 | `days` | With `at`: the days to run on. |
 | `every` | Minutes or hours between runs: `15m`, `2h`. Runs are aligned to the clock, so `every: 15m` runs at :00, :15, :30 and :45. |
@@ -134,8 +138,9 @@ More about groups:
   it. `enabled: false` pauses only that schedule: a run of the group still starts the job.
 - Drag a job, in the sidebar or by its grip on the group's page, to change the order.
 - Right-click a job for "Move to group" and "Remove from group". Its run history goes with it.
-- A job's id inside a group comes from its name (`Build site` is `build-site`). When the app renames
-  a job it adds an `id:` line so the history stays attached. If you rename one by hand in the file,
+- A job the app adds to a group is written with an `id:` line (`id: SCH-7`). A job written by hand
+  without one takes its id from its name (`Build site` is `build-site`), and when the app renames
+  it, it adds an `id:` line so the history stays attached. If you rename one by hand in the file,
   add `id: <old id>` above its `name` to do the same.
 - Deleting a job in a group removes it from the group's file. Deleting a group moves its file to the
   Trash and removes the run history of its jobs.

@@ -111,18 +111,18 @@ import Testing
 
         model.newJob()
         await model.settled()
-        #expect(model.selection == "new-job" && model.tab == .configuration)
-        #expect(folder.exists("jobs/new-job.yaml"))
+        #expect(model.selection == "SCH-1" && model.tab == .configuration)
+        #expect(folder.exists("jobs/SCH-1.yaml"))
         var job = try #require(model.selectedEntry?.job)
         job.run = folder.script("made.sh", "#!/bin/sh\necho made\n")
         job.schedule = .every(minutes: 5)
         model.update(job)
         await model.settled()
         #expect(model.selectedEntry?.job.run == job.run)
-        #expect(model.session?.status(of: "new-job") == .new)
-        model.setEnabled("new-job", false)
+        #expect(model.session?.status(of: "SCH-1") == .new)
+        model.setEnabled("SCH-1", false)
         await model.settled()
-        #expect(model.session?.status(of: "new-job") == .paused)
+        #expect(model.session?.status(of: "SCH-1") == .paused)
 
         model.askToRename(job: try #require(model.selectedEntry))
         #expect(model.namePrompt?.title == "Rename job" && model.namePrompt?.text == "New job" && model.namePrompt?.confirm == "Rename")
@@ -139,7 +139,7 @@ import Testing
         model.delete(try #require(model.selectedEntry))
         await model.settled()
         #expect(model.selection == "beta" && model.tab == .runs)
-        #expect(!folder.exists("jobs/new-job.yaml"))
+        #expect(!folder.exists("jobs/SCH-1.yaml"))
         // Deleting the only job left in a group shows the group.
         model.selection = "nightly/dump"
         model.delete(try #require(model.selectedEntry))

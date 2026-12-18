@@ -193,8 +193,8 @@ func dialog(_ frame: Frame) -> String {
         // A new job: made, shown, and ready to be set up.
         app.press("n")
         var frame = await settled(app)
-        #expect(ids().contains("new-job") && model.shown == .job("new-job") && model.tab == .configuration)
-        #expect(folder.exists("jobs/new-job.yaml"))
+        #expect(ids().contains("SCH-1") && model.shown == .job("SCH-1") && model.tab == .configuration)
+        #expect(folder.exists("jobs/SCH-1.yaml"))
         // Renamed by asking for a name.
         app.press("c")
         frame = app.render(width: 100, height: 30)
@@ -204,7 +204,7 @@ func dialog(_ frame: Frame) -> String {
         app.type("Gamma")
         app.press(KeyPress(.enter))
         frame = await settled(app)
-        #expect(model.session?.entry("new-job")?.job.name == "Gamma" && frame.find("Rename job") == nil)
+        #expect(model.session?.entry("SCH-1")?.job.name == "Gamma" && frame.find("Rename job") == nil)
 
         // A new group, by name. An empty name leaves the question open; Escape drops it.
         app.press("N")
@@ -244,22 +244,22 @@ func dialog(_ frame: Frame) -> String {
         #expect(frame.find("New job in “Nightly”") != nil)
         app.press(KeyPress(.enter))
         frame = await settled(app)
-        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha", "\(group.id)/new-job"])
-        #expect(model.shown == .job("\(group.id)/new-job"))
+        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha", "\(group.id)/SCH-2"])
+        #expect(model.shown == .job("\(group.id)/SCH-2"))
         // K and J change the order, from the job and from the group's page.
         app.press("K")
         frame = await settled(app)
-        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/new-job", "\(group.id)/alpha"])
+        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/SCH-2", "\(group.id)/alpha"])
         app.press("K")
         frame = await settled(app)
-        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/new-job", "\(group.id)/alpha"])
+        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/SCH-2", "\(group.id)/alpha"])
         model.show(.group(group.id))
         app.press(KeyPress(.tab))
         _ = app.render(width: 100, height: 30)
         if app.focus != .detail { app.press(KeyPress(.tab)) }
         app.press("J")
         frame = await settled(app)
-        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha", "\(group.id)/new-job"])
+        #expect(model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha", "\(group.id)/SCH-2"])
         #expect(app.groupRow == 1 && mainPane(frame).contains("2 ● New job"))
         // Out of the group again: "No group" is offered now.
         app.press("m")
@@ -267,7 +267,7 @@ func dialog(_ frame: Frame) -> String {
         #expect(frame.find("No group") != nil)
         app.press(KeyPress(.enter))
         frame = await settled(app)
-        #expect(ids().contains("new-job") && model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha"])
+        #expect(ids().contains("SCH-1") && model.session?.group(group.id)?.jobIDs == ["\(group.id)/alpha"])
 
         // A job that is running cannot be moved, and the screen says so in the app's words.
         model.show(.job("beta"))
@@ -283,21 +283,21 @@ func dialog(_ frame: Frame) -> String {
         #expect(await eventually { model.session?.isRunning("beta") == false })
 
         // Deleting asks first, and the answer that starts highlighted is Cancel.
-        model.show(.job("new-job"))
+        model.show(.job("SCH-1"))
         app.press("d")
         frame = app.render(width: 100, height: 30)
         #expect(frame.find("Delete “Gamma”?") != nil && frame.find("Delete job") != nil)
         #expect(frame.style(at: try #require(frame.find("Cancel"))).background == Palette.dark.accent)
         app.press(KeyPress(.enter))
         frame = await settled(app)
-        #expect(ids().contains("new-job") && model.deleteCandidate == nil)
+        #expect(ids().contains("SCH-1") && model.deleteCandidate == nil)
         app.press("d", KeyPress(.right))
         frame = app.render(width: 100, height: 30)
         #expect(frame.style(at: try #require(frame.find("Delete job"))).background == Palette.dark.failFill)
         app.press(KeyPress(.enter))
         frame = await settled(app)
-        #expect(!ids().contains("new-job") && folder.exists("trash/new-job.yaml") && !folder.exists("jobs/new-job.yaml"))
-        #expect(model.shown != nil && model.shown != .job("new-job"))
+        #expect(!ids().contains("SCH-1") && folder.exists("trash/SCH-1.yaml") && !folder.exists("jobs/SCH-1.yaml"))
+        #expect(model.shown != nil && model.shown != .job("SCH-1"))
         // A group goes with its jobs' history, and says so.
         // On a group's page the keys act on the row that is picked; from the sidebar, on the group.
         model.show(.group(group.id))
@@ -314,7 +314,7 @@ func dialog(_ frame: Frame) -> String {
         frame = await settled(app)
         #expect(model.session?.groups.isEmpty == true && model.shown != nil)
         // What is left: the job that was never in the group, and the one that was taken out of it.
-        #expect(ids().sorted() == ["beta", "new-job-2"])
+        #expect(ids().sorted() == ["SCH-2", "beta"])
     }
 
     @Test func aBrokenFileSaysWhatIsWrongAndCanBePutBack() async throws {

@@ -56,6 +56,20 @@ func processExists(_ pid: pid_t) -> Bool {
         #expect(folder.read("runs/ok/\(finished.id).log") == "one\ntwo\nthree\nhéllo ✓\n")
     }
 
+    @Test func argumentsReachTheScriptAsTheyAre() async throws {
+        let (runner, store) = makeRunner()
+        let path = folder.script("args.sh", "#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\n")
+        var withArgs = job("args", path)
+        withArgs.arguments = ["one", "two words", "$HOME", ""]
+        try #require(runner.start(withArgs, trigger: .manual))
+        #expect(await eventually { !runner.isRunning("args") })
+        #expect(store.output(of: try #require(store.latest("args"))) == "[one]\n[two words]\n[$HOME]\n[]\n")
+        #expect(
+            ScriptCommand.make(script: URL(fileURLWithPath: path), arguments: ["a b"], loginShell: true, shell: "/bin/bash").arguments
+                == ["-l", "-c", "exec \"$@\"", "scheduler", path, "a b"]
+        )
+    }
+
     @Test func outputIsVisibleWhileTheScriptIsStillRunning() async throws {
         let (runner, store) = makeRunner()
         let path = folder.script("slow.sh", "#!/bin/sh\necho started\nsleep 30\necho never\n")

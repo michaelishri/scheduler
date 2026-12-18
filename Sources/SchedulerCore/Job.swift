@@ -77,15 +77,43 @@ public struct Job: Equatable, Sendable, Identifiable, Codable {
     public var name: String
     /// The script path as written in the file; may start with "~".
     public var run: String
+    /// Passed to the script, each one as it is: no shell sees them.
+    public var arguments: [String]
     public var schedule: Schedule
     public var enabled: Bool
 
-    public init(id: String, name: String, run: String, schedule: Schedule, enabled: Bool = true) {
+    public init(id: String, name: String, run: String, arguments: [String] = [], schedule: Schedule, enabled: Bool = true) {
         self.id = id
         self.name = name
         self.run = run
+        self.arguments = arguments
         self.schedule = schedule
         self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, run, arguments, schedule, enabled }
+
+    /// A job sent by an older copy of the app has no arguments.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        run = try container.decode(String.self, forKey: .run)
+        arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
+        schedule = try container.decode(Schedule.self, forKey: .schedule)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+    }
+
+    /// The prefix of the ids given to new jobs: SCH-1, SCH-2…
+    public static let numberedPrefix = "SCH-"
+
+    /// The number in an id such as "SCH-12" (or "group/SCH-12"), or nil for any other id.
+    public static func number(in id: String) -> Int? {
+        let local = localID(of: id)
+        guard local.hasPrefix(numberedPrefix) else { return nil }
+        let digits = local.dropFirst(numberedPrefix.count)
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return Int(digits)
     }
 
     /// The script as a file URL, or nil when no path has been entered yet.

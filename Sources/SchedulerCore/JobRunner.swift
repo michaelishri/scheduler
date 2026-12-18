@@ -50,7 +50,7 @@ public final class JobRunner {
 
         let child: ProcessLauncher.Child
         do {
-            child = try launch(script)
+            child = try launch(script, arguments: job.arguments)
         } catch {
             return fail(record, "Could not start the script. \(error)\n")
         }
@@ -113,10 +113,10 @@ public final class JobRunner {
         for group in groups { killpg(group, SIGKILL) }
     }
 
-    private func launch(_ script: URL) throws -> ProcessLauncher.Child {
+    private func launch(_ script: URL, arguments: [String]) throws -> ProcessLauncher.Child {
         let environment = ProcessInfo.processInfo.environment
         let folder = script.deletingLastPathComponent().path
-        let command = ScriptCommand.make(script: script, loginShell: useLoginShell)
+        let command = ScriptCommand.make(script: script, arguments: arguments, loginShell: useLoginShell)
         do {
             return try ProcessLauncher.launch(
                 executable: command.executable, arguments: command.arguments, environment: environment, directory: folder
@@ -124,7 +124,7 @@ public final class JobRunner {
         } catch let error as LaunchError where error.code == ENOEXEC && !useLoginShell {
             // An executable text file with no "#!" line: run it the way a shell would.
             return try ProcessLauncher.launch(
-                executable: "/bin/sh", arguments: [script.path], environment: environment, directory: folder
+                executable: "/bin/sh", arguments: [script.path] + arguments, environment: environment, directory: folder
             )
         }
     }

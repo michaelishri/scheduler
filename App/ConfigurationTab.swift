@@ -68,6 +68,9 @@ struct ConfigurationTab: View {
     /// The schedule last set for each kind, kept so switching back and forth loses nothing.
     @State private var remembered: [Kind: Schedule] = [:]
 
+    /// Why the last arguments typed were refused, until they are typed again.
+    @State private var argumentsNote: String?
+
     private var job: Job { entry.job }
     /// With no valid settings at all there is nothing sensible to edit. With a broken file but valid
     /// earlier settings, the form shows those, and a change here writes a good file again.
@@ -80,6 +83,7 @@ struct ConfigurationTab: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
         }
+        .onChange(of: entry.id) { argumentsNote = nil }
     }
 
     private func save(_ change: (inout Job) -> Void) {
@@ -129,6 +133,25 @@ struct ConfigurationTab: View {
                     if let note = scriptNote {
                         caption(note, color: Theme.run)
                     }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    label("Arguments")
+                    CommitTextField(
+                        title: "Arguments", value: ShellWords.join(job.arguments), prompt: "--verbose \"two words\"", monospaced: true
+                    ) { text in
+                        guard let words = ShellWords.split(text) else {
+                            argumentsNote = "A quote is not closed, so the arguments were not changed."
+                            return false
+                        }
+                        argumentsNote = nil
+                        save { $0.arguments = words }
+                        return true
+                    }
+                    caption(
+                        argumentsNote ?? "Passed to the script after its path. Separate them with spaces; quote one that has spaces in it.",
+                        color: argumentsNote == nil ? Theme.secondary : Theme.run
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 8) {

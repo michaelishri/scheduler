@@ -136,12 +136,12 @@ func eventually(timeout: TimeInterval = 20, _ condition: () -> Bool) async -> Bo
         let store = makeStore()
         store.reload()
         var job = try store.create(name: "Pull repositories")
-        #expect(job.id == "pull-repositories")
-        #expect(folder.read("jobs/pull-repositories.yaml") == "name: Pull repositories\nrun: \"\"\nevery: 60m\n")
+        #expect(job.id == "SCH-1")
+        #expect(folder.read("jobs/SCH-1.yaml") == "name: Pull repositories\nrun: \"\"\nevery: 60m\n")
         job.run = "~/scripts/pull-repos.sh"
         job.schedule = .at(TimeOfDay(hour: 2, minute: 0)!, days: [])
         try store.update(job)
-        #expect(folder.read("jobs/pull-repositories.yaml") == "name: Pull repositories\nrun: ~/scripts/pull-repos.sh\nat: \"02:00\"\n")
+        #expect(folder.read("jobs/SCH-1.yaml") == "name: Pull repositories\nrun: ~/scripts/pull-repos.sh\nat: \"02:00\"\n")
         // Reading our own write back changes nothing.
         var changes = 0
         store.didChange = { changes += 1 }
@@ -149,13 +149,38 @@ func eventually(timeout: TimeInterval = 20, _ condition: () -> Bool) async -> Bo
         #expect(changes == 0)
     }
 
-    @Test func createPicksAFreeId() throws {
+    @Test func newJobsAreNumberedOnFromTheHighestNumberInAnyFile() throws {
         folder.write("jobs/new-job.yaml", "name: New job\nrun: \"\"\nevery: 60m\n")
+        folder.write("jobs/SCH-4.yaml", "name: Four\nrun: \"\"\n")
+        folder.write("jobs/night.yaml", "name: Night\njobs:\n  - id: SCH-7\n    name: Seven\n    run: \"\"\n")
         let store = makeStore()
         store.reload()
-        #expect(try store.create().id == "new-job-2")
-        #expect(try store.create().id == "new-job-3")
-        #expect(store.entries.count == 3)
+        #expect(try store.create().id == "SCH-8")
+        #expect(try store.create(in: "night").id == "night/SCH-9")
+        #expect(store.entries.count == 5)
+    }
+
+    @Test func aDeletedJobsNumberIsNotGivenAgain() throws {
+        let counter = folder.url.appendingPathComponent("support/last-job-number")
+        func store() -> JobStore {
+            let store = JobStore(
+                directory: folder.url.appendingPathComponent("jobs"),
+                cacheDirectory: folder.url.appendingPathComponent("last-valid"),
+                counterURL: counter
+            )
+            store.trash = { try FileManager.default.removeItem(at: $0) }
+            store.reload()
+            return store
+        }
+        let first = store()
+        #expect(try first.create().id == "SCH-1")
+        #expect(try first.create().id == "SCH-2")
+        try first.delete("SCH-2")
+        #expect(try first.create().id == "SCH-3")
+        try first.delete("SCH-3")
+        // Another copy, such as the terminal version, reads the same counter.
+        #expect(try store().create().id == "SCH-4")
+        #expect(folder.read("support/last-job-number") == "4\n")
     }
 
     @Test func deleteMovesTheFileToTheTrash() throws {

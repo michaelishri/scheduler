@@ -211,11 +211,11 @@ import Testing
 
         let first = try store.create(in: group.id)
         let second = try store.create(in: group.id)
-        #expect(first.id == "website-release/new-job" && second.id == "website-release/new-job-2")
+        #expect(first.id == "website-release/SCH-1" && second.id == "website-release/SCH-2")
         // A job made in a group starts with no schedule; a job on its own starts hourly, as before.
         #expect(first.schedule == .manual)
         #expect(try store.create().schedule == .every(minutes: 60))
-        #expect(folder.read("jobs/website-release.yaml") == "name: Website release\njobs:\n  - name: New job\n    run: \"\"\n  - name: New job\n    run: \"\"\n")
+        #expect(folder.read("jobs/website-release.yaml") == "name: Website release\njobs:\n  - id: SCH-1\n    name: New job\n    run: \"\"\n  - id: SCH-2\n    name: New job\n    run: \"\"\n")
 
         try store.renameGroup(group.id, to: "Site")
         #expect(store.group(group.id)?.name == "Site")

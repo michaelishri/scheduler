@@ -1078,8 +1078,13 @@ enum Walkthrough {
 
             // New job, then delete it.
             model.newJob()
-            check("New job creates a file and opens Configuration", model.selection == "new-job" && model.tab == .configuration && fileText("new-job") == "name: New job\nrun: \"\"\nevery: 60m\n", fileText("new-job"))
-            check("a job with no script is not scheduled", engine.scheduler.nextRuns["new-job"] == nil)
+            check("New job creates a file and opens Configuration", model.selection == "SCH-1" && model.tab == .configuration && fileText("SCH-1") == "name: New job\nrun: \"\"\nevery: 60m\n", fileText("SCH-1"))
+            check("a job with no script is not scheduled", engine.scheduler.nextRuns["SCH-1"] == nil)
+            if var job = entry("SCH-1")?.job {
+                job.arguments = ["--verbose", "two words"]
+                model.update(job)
+            }
+            check("arguments are written to the job's file as a list", fileText("SCH-1") == "name: New job\nrun: \"\"\nargs: [--verbose, two words]\nevery: 60m\n", fileText("SCH-1"))
             await picture("13-new-job")
 
             // Which app "Open in editor" would hand files to (nothing is opened here).
@@ -1093,10 +1098,10 @@ enum Walkthrough {
                 try FileManager.default.trashItem(at: url, resultingItemURL: &result)
                 trashed = result as URL?
             }
-            if let created = entry("new-job") { model.delete(created) }
+            if let created = entry("SCH-1") { model.delete(created) }
             let inTrash = trashed.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-            check("Delete moves the job file to the Trash", entry("new-job") == nil && inTrash && !FileManager.default.fileExists(atPath: engine.jobs.fileURL(for: "new-job").path), "\(String(describing: trashed))")
-            check("and selects a neighbouring job", model.selection != nil && model.selection != "new-job", "\(String(describing: model.selection))")
+            check("Delete moves the job file to the Trash", entry("SCH-1") == nil && inTrash && !FileManager.default.fileExists(atPath: engine.jobs.fileURL(for: "SCH-1").path), "\(String(describing: trashed))")
+            check("and selects a neighbouring job", model.selection != nil && model.selection != "SCH-1", "\(String(describing: model.selection))")
             if let trashed {
                 // Tidy up: this file was made by the walkthrough.
                 let removed = (try? FileManager.default.removeItem(at: trashed)) != nil
@@ -1163,8 +1168,8 @@ enum Walkthrough {
                 }
             }
             let made = ids()
-            check("jobs made in a group are kept in its file, in order, with no schedule", names() == ["Build site", "Check links", "Publish"] && engine.jobs.entries(in: group).allSatisfy { $0.job.isManual } && !exists("jobs/new-job.yaml"), fileText(group))
-            check("a job keeps its id when it is renamed, so the file records it", made == ["\(group)/new-job", "\(group)/new-job-2", "\(group)/new-job-3"] && fileText(group).contains("  - id: new-job\n    name: Build site\n"), "\(made)")
+            check("jobs made in a group are kept in its file, in order, with no schedule", names() == ["Build site", "Check links", "Publish"] && engine.jobs.entries(in: group).allSatisfy { $0.job.isManual } && !exists("jobs/SCH-2.yaml"), fileText(group))
+            check("a job keeps its id when it is renamed, so the file records it", made == ["\(group)/SCH-2", "\(group)/SCH-3", "\(group)/SCH-4"] && fileText(group).contains("  - id: SCH-2\n    name: Build site\n"), "\(made)")
             check("a job with no schedule is never timed and never shows as paused", made.allSatisfy { engine.scheduler.nextRuns[$0] == nil && engine.status(of: $0) == .new })
             check("picking a job in a group shows where it is", model.selection == made.last && model.isExpanded(group))
             model.tab = .configuration
@@ -1194,7 +1199,7 @@ enum Walkthrough {
 
             // Reordering: by the model, then by dragging with the mouse.
             model.reorder(group, from: 2, to: 0)
-            check("a new order is written to the group's file", names() == ["Publish", "Build site", "Check links"] && fileText(group).hasPrefix("name: Website release\njobs:\n  - id: new-job-3\n    name: Publish\n"), fileText(group))
+            check("a new order is written to the group's file", names() == ["Publish", "Build site", "Check links"] && fileText(group).hasPrefix("name: Website release\njobs:\n  - id: SCH-4\n    name: Publish\n"), fileText(group))
             model.reorder(group, from: 0, to: 2)
             model.groupSelection = group
             await pause(0.4)
@@ -1308,7 +1313,7 @@ enum Walkthrough {
             if let entry = engine.jobs.group(group) { model.askToRename(group: entry) }
             model.namePrompt?.text = "Site release"
             model.commitNamePrompt()
-            check("Rename changes the names and keeps the ids and the file", entry(made[2])?.job.name == "Publish site" && engine.jobs.group(group)?.name == "Site release" && fileText(group).hasPrefix("name: Site release\njobs:\n  - id: new-job-3\n    name: Publish site\n"), fileText(group).replacingOccurrences(of: "\n", with: " | "))
+            check("Rename changes the names and keeps the ids and the file", entry(made[2])?.job.name == "Publish site" && engine.jobs.group(group)?.name == "Site release" && fileText(group).hasPrefix("name: Site release\njobs:\n  - id: SCH-4\n    name: Publish site\n"), fileText(group).replacingOccurrences(of: "\n", with: " | "))
 
             // A mistake in the group's file.
             let good = fileText(group)
@@ -1650,8 +1655,8 @@ enum Walkthrough {
             let script = home.appendingPathComponent("scripts/agent.sh")
             let madeGroup = await call("create_group", ["name": "Agent work"])
             let madeJob = await call("create_job", ["name": "Say hello", "run": script.path, "group": "agent-work"])
-            var id = "agent-work/say-hello"
-            check("an agent makes a group and a job in it, and the window shows them", !madeGroup.failed && !madeJob.failed && entry(id)?.job.isManual == true && engine.jobs.group("agent-work")?.jobIDs == [id] && fileText("agent-work").contains("name: Say hello"), "\(madeGroup.text) \(madeJob.text)")
+            var id = madeJob.content["id"] as? String ?? "agent-work/?"
+            check("an agent makes a group and a job in it, with the next SCH- id, and the window shows them", id.hasPrefix("agent-work/SCH-") && !madeGroup.failed && !madeJob.failed && entry(id)?.job.isManual == true && engine.jobs.group("agent-work")?.jobIDs == [id] && fileText("agent-work").contains("name: Say hello"), "\(madeGroup.text) \(madeJob.text)")
             let seen = await call("list_jobs", [:])
             let seenGroups = (seen.content["groups"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
             check("list_jobs gives what the sidebar shows", !seen.failed && seenGroups == engine.jobs.groups.map(\.id) && (seen.content["jobs"] as? [[String: Any]])?.count == engine.jobs.entries.count, seen.text)
@@ -1692,7 +1697,7 @@ enum Walkthrough {
             // Moving and changing, with the window following.
             model.selection = id
             let moved = await tell("move_job", ["id": id, "group": ""])
-            id = "say-hello"
+            id = Job.localID(of: id)
             check("move_job takes it out of its group, with its history, and the window follows it", !moved.failed && entry(id) != nil && engine.jobs.group("agent-work")?.jobIDs == [] && engine.runs.runs[id]?.count == 2 && model.selection == id, "\(moved.text) \(String(describing: model.selection))")
             let changed = await tell("update_job", ["id": id, "every_minutes": 30])
             check("update_job gives it a schedule", !changed.failed && entry(id)?.job.isManual == false && engine.scheduler.nextRuns[id] != nil && fileText(id).contains("every: 30m"), "\(changed.text) \(fileText(id))")
