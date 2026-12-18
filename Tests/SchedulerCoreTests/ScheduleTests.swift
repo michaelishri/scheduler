@@ -87,6 +87,14 @@ func date(_ text: String, _ calendar: Calendar = testCalendar()) -> Date {
         #expect(Job.expand("scripts/a.sh", home: home)?.path == "/Users/someone/scripts/a.sh")
         #expect(Job.expand("", home: home) == nil)
         #expect(Job.expand("~/scripts/", home: home) == nil)
+        // A script's URL does not depend on whether its file exists: "/private/tmp" is written "/tmp" either way.
+        let name = "sched-expand-\(UUID().uuidString.prefix(8)).sh"
+        let missing = Job.expand("/private/tmp/\(name)", home: home)
+        #expect(missing?.path == "/tmp/\(name)" && Job.expand("/tmp/\(name)", home: home) == missing)
+        FileManager.default.createFile(atPath: "/private/tmp/\(name)", contents: Data())
+        defer { try? FileManager.default.removeItem(atPath: "/private/tmp/\(name)") }
+        #expect(Job.expand("/private/tmp/\(name)", home: home) == missing)
+        #expect(Job.expand("/private/tmpfile.sh", home: home)?.path == "/private/tmpfile.sh")
         #expect(Job.abbreviate(URL(fileURLWithPath: "/Users/someone/scripts/a.sh"), home: home) == "~/scripts/a.sh")
         #expect(Job.abbreviate(URL(fileURLWithPath: "/opt/a.sh"), home: home) == "/opt/a.sh")
     }

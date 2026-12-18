@@ -240,7 +240,9 @@ import Testing
         #expect(none.at("exists") == false)
         let script = "#!/bin/sh\necho report ready\n"
         let wrote = try await client.callTool(name: "write_script", arguments: ["id": "weekly-reports/sales-report", "text": .string(script)])
-        #expect(!wrote.isError && wrote.at("created") == true && wrote.at("path") == .string(path))
+        // The path is reported the same way before and after the file exists: without "/private".
+        #expect(!wrote.isError && wrote.at("created") == true && wrote.at("path") == .string(String(path.dropFirst("/private".count))))
+        #expect(none.at("path") == wrote.at("path"))
         #expect(folder.read("scripts/report.sh") == script)
         #expect(FileManager.default.isExecutableFile(atPath: path))
         let read = try await client.callTool(name: "get_script", arguments: ["id": "weekly-reports/sales-report"])

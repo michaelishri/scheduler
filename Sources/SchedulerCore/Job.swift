@@ -122,12 +122,23 @@ public struct Job: Equatable, Sendable, Identifiable, Codable {
         guard !trimmed.isEmpty, !trimmed.hasSuffix("/") else { return nil }
         if trimmed == "~" { return nil }
         if trimmed.hasPrefix("~/") {
-            return home.appendingPathComponent(String(trimmed.dropFirst(2))).standardizedFileURL
+            return steady(home.appendingPathComponent(String(trimmed.dropFirst(2))).standardizedFileURL)
         }
         if trimmed.hasPrefix("/") {
-            return URL(fileURLWithPath: trimmed).standardizedFileURL
+            return steady(URL(fileURLWithPath: trimmed).standardizedFileURL)
         }
-        return home.appendingPathComponent(trimmed).standardizedFileURL
+        return steady(home.appendingPathComponent(trimmed).standardizedFileURL)
+    }
+
+    /// The same URL for a path whether or not its file exists. Standardizing writes "/private/tmp/x" as
+    /// "/tmp/x" only while the file is there, so a script that is deleted would otherwise change its
+    /// URL, and whatever is keyed by it (the script open in the editor) would lose it.
+    private static func steady(_ url: URL) -> URL {
+        let path = url.path
+        for folder in ["/private/tmp", "/private/var", "/private/etc"] where path == folder || path.hasPrefix(folder + "/") {
+            return URL(fileURLWithPath: String(path.dropFirst("/private".count)))
+        }
+        return url
     }
 
     /// Writes a path the short way, with "~" for the home folder.
