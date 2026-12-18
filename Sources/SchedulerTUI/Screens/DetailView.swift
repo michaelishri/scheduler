@@ -238,7 +238,7 @@ extension TUIApp {
         let focused = focus == .detail
         groupRow = min(max(groupRow, 0), entries.count - 1)
         // Columns: number, dot, the job, what it did last, when it runs next, and a button to run it.
-        let showsNext = area.width >= 78
+        let showsNext = area.width >= 74
         let nextWidth = showsNext ? 20 : 0
         let lastWidth = min(26, max(area.width - 6 - 14 - nextWidth - 4, 12))
         let nameX = area.x + 6
