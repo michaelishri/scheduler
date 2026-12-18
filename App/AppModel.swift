@@ -76,6 +76,8 @@ final class AppModel {
     var alertMessage: String?
     /// The editor settings panel on the Script tab.
     var showEditorSettings = false
+    /// The pane the Settings window shows.
+    var settingsTab: SettingsTab = .general
     /// Scripts opened in the editor, by file path. They stay open so unsaved edits survive switching jobs and tabs.
     private(set) var documents: [String: ScriptDocument] = [:]
     /// The run picked in each job's table. No entry means "the newest".

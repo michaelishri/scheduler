@@ -16,13 +16,69 @@ struct Sidebar: View {
                 .padding(.top, 6)
                 .padding(.bottom, 2)
 
-            switch model.sidebar {
-            case .groups: GroupTree()
-            case .activity: ActivityList()
+            Group {
+                switch model.sidebar {
+                case .groups: GroupTree()
+                case .activity: ActivityList()
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+
+            if model.settings.mcpEnabled {
+                MCPFooter()
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.sidebar)
+    }
+}
+
+/// While MCP is on: whether agents can reach Scheduler, at a glance. A click opens its settings.
+struct MCPFooter: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+
+    private var look: (color: Color, text: String, help: String) {
+        let service = model.mcp
+        switch service.state {
+        case .listening(let port):
+            let count = service.helperConnections
+            let text = count == 0 ? "MCP on" : "MCP on · \(count) connected"
+            return (Theme.ok, text, "Agents can connect: through the scheduler-mcp command, or over HTTP at 127.0.0.1:\(port).")
+        case .commandOnly(_, let problem):
+            return (Theme.run, "MCP on · no HTTP", "\(problem) The scheduler-mcp command still works; the port is tried again every few seconds.")
+        case .failed(let why):
+            return (Theme.fail, "MCP not running", why)
+        case .starting, .off:
+            return (Theme.switchOff, "MCP starting…", "MCP is starting.")
+        }
+    }
+
+    var body: some View {
+        let look = look
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.cardBorder).frame(height: 1)
+            Button {
+                model.settingsTab = .mcp
+                openSettings()
+            } label: {
+                HStack(spacing: 7) {
+                    Circle().fill(look.color).frame(width: 7, height: 7)
+                    Text(look.text)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(look.help)
+            .accessibilityLabel("\(look.text). \(look.help)")
+            .accessibilityHint("Opens the MCP settings")
+        }
     }
 }
 

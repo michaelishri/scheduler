@@ -93,19 +93,25 @@ struct EditorSettingsForm: View {
 }
 
 /// The Settings window (Scheduler > Settings…).
+/// The panes of the Settings window.
+enum SettingsTab: Hashable { case general, editor, mcp }
+
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") {
+        @Bindable var model = model
+        TabView(selection: $model.settingsTab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
                 GeneralSettings()
             }
-            Tab("Editor", systemImage: "chevron.left.forwardslash.chevron.right") {
+            Tab("Editor", systemImage: "chevron.left.forwardslash.chevron.right", value: SettingsTab.editor) {
                 Form {
                     EditorSettingsForm()
                 }
                 .formStyle(.grouped)
             }
-            Tab("MCP", systemImage: "point.3.connected.trianglepath.dotted") {
+            Tab("MCP", systemImage: "point.3.connected.trianglepath.dotted", value: SettingsTab.mcp) {
                 MCPSettings()
             }
         }
