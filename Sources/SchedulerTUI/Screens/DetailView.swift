@@ -32,6 +32,10 @@ extension TUIApp {
         groupTop = 0
         runsTop = 0
         outputTop = nil
+        formItem = .name
+        formTop = 0
+        pickingDays = false
+        rememberedSchedules = [:]
         stopEditing()
     }
 

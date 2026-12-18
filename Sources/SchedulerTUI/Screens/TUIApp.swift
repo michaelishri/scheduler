@@ -51,6 +51,15 @@ public final class TUIApp {
     /// Asks for everything to be drawn afresh, as after something else wrote on the terminal.
     public var onRedrawAll: (() -> Void)?
 
+    // The Configuration tab: where the keys are, what is being typed, and what was chosen before.
+    var formItem = FormItem.name
+    var formEdit: LineField?
+    var formDay = 0
+    var formTop = 0
+    /// True once "Chosen days…" was picked, so the day buttons stay up while days are being chosen.
+    var pickingDays = false
+    var rememberedSchedules: [ScheduleKind: Schedule] = [:]
+
     // The question on screen, if any: which answer is highlighted and what has been typed.
     var localDialog: LocalDialog?
     var dialogID: String?

@@ -61,6 +61,8 @@ public final class TUIModel {
     public private(set) var documents: [String: ScriptDocument] = [:]
     /// The run picked in each job's table. No entry means "the newest".
     private var pickedRun: [String: String] = [:]
+    /// Changes to jobs that have been asked for and not answered yet, by job id.
+    @ObservationIgnored private var requested: [String: Job] = [:]
     /// Requests sent and not answered yet.
     public private(set) var pending = 0
     /// True while this model is deleting something itself, and will choose what to show next.
@@ -286,12 +288,26 @@ public final class TUIModel {
         }
     }
 
+    /// A job as it will be once every change asked for so far has been made. A change is built on
+    /// this, not on the job as the session last reported it: otherwise two changes made quickly, one
+    /// after the other, would lose the first.
+    public func job(_ id: String) -> Job? {
+        requested[id] ?? session?.entry(id)?.job
+    }
+
     public func update(_ job: Job) {
-        act("The job file could not be saved.") { try await $0.update(job) }
+        requested[job.id] = job
+        act("The job file could not be saved.") { [weak self] session in
+            defer {
+                // Answered: unless a newer change is on its way, the session's word is the truth again.
+                if self?.requested[job.id] == job { self?.requested[job.id] = nil }
+            }
+            try await session.update(job)
+        }
     }
 
     public func setEnabled(_ jobID: String, _ enabled: Bool) {
-        guard var job = session?.entry(jobID)?.job else { return }
+        guard var job = job(jobID), job.enabled != enabled else { return }
         job.enabled = enabled
         update(job)
     }

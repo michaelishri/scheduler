@@ -362,7 +362,7 @@ extension TUIApp {
         case (.character("T"), _):
             if let group, !session.isRunningGroup(group.id) { model.runGroup(group.id, mode: .together) }
         case (.character(" "), []):
-            if let entry { model.setEnabled(entry.id, !entry.job.enabled) }
+            if let entry { model.setEnabled(entry.id, !(model.job(entry.id) ?? entry.job).enabled) }
         case (.character("n"), []):
             // With a group in view there is a choice to make; without one, a new job is all it can mean.
             if model.contextGroup?.hasValidSettings == true { localDialog = .newMenu } else { model.newJob() }
