@@ -31,8 +31,11 @@ final class TempFolder {
 }
 
 /// Polls until `condition` holds or the time runs out.
+///
+/// The limit is generous on purpose. With the whole suite running, macOS can take seconds to start
+/// a script that was written a moment ago, and a wait costs nothing once its condition holds.
 @MainActor
-func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
+func eventually(timeout: TimeInterval = 20, _ condition: () -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() { return true }

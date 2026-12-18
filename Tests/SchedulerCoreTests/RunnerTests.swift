@@ -123,9 +123,16 @@ func processExists(_ pid: pid_t) -> Bool {
 
     @Test func aBackgroundProcessHoldingTheOutputOpenDoesNotKeepTheRunAlive() async throws {
         let (runner, store) = makeRunner()
-        let path = folder.script("daemon.sh", "#!/bin/sh\nsleep 6 &\necho launched\n")
+        let pidFile = folder.url.appendingPathComponent("daemon.pid").path
+        // What the script leaves behind outlasts every wait here, so only the script's own end can
+        // end the run.
+        let path = folder.script("daemon.sh", "#!/bin/sh\nsleep 120 &\necho $! > '\(pidFile)'\necho launched\n")
         runner.start(job("daemon", path), trigger: .manual)
-        #expect(await eventually(timeout: 4) { !runner.isRunning("daemon") })
+        #expect(await eventually { !runner.isRunning("daemon") })
+        let left = pid_t(try #require(Int32((folder.read("daemon.pid") ?? "").trimmingCharacters(in: .whitespacesAndNewlines))))
+        // It was still there, holding the output open, when the run ended.
+        #expect(processExists(left))
+        kill(left, SIGKILL)
         let record = try #require(store.latest("daemon"))
         #expect(record.status == .succeeded)
         #expect(store.output(of: record) == "launched\n")
