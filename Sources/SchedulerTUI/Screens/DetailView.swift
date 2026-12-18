@@ -72,15 +72,18 @@ extension TUIApp {
 
         // The tabs, then when the job runs and when it runs next.
         var x = area.x
+        // All four fit a pane of 40 cells; a narrower one gets a shorter word and loses the gaps.
+        let roomy = area.width >= 40
         for tab in DetailTab.allCases {
             let picked = model.tab == tab
+            let title = !roomy && tab == .configuration ? "Config" : tab.rawValue
             var style = picked ? Style(palette.text, on: palette.band, bold: true) : Style(palette.secondary)
             if colorless, picked { style = Style(bold: true, inverse: true) }
             if picked, focus == .detail, !colorless { style = Style(palette.onAccent, on: palette.accent, bold: true) }
             let start = x
-            x = put(" \(tab.rawValue) ", x, y, style, in: area)
+            x = put(" \(title) ", x, y, style, in: area)
             on(Rect(x: start, y: y, width: x - start, height: 1).intersection(area), "tab:\(tab.rawValue)") { [weak self] _ in self?.show(tab: tab) }
-            x += 1
+            if roomy || area.width >= 33 { x += 1 }
         }
         y += 1
         let summary = ScheduleText.summary(entry.job.schedule)
@@ -377,6 +380,10 @@ extension TUIApp {
             return true
         case (.left, []) where model.tab == .runs || model.tab == .output:
             focus = .sidebar
+            return true
+        case (.character("s"), .control) where model.tab != .script:
+            // Saves the script from any tab, as the app's menu does.
+            saveScript()
             return true
         default:
             break

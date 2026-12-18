@@ -28,6 +28,7 @@ public final class TUIRunner {
             self?.schedule()
         }
         app.copyText = { text in Self.run("/usr/bin/pbcopy", [], input: text) }
+        app.pasteText = { Self.output("/usr/bin/pbpaste", []) }
         app.reveal = { url in Self.run("/usr/bin/open", ["-R", url.path]) }
         app.openInEditor = { [weak self] url in self?.edit(url) }
         terminal.onEvent = { [weak self] event in
@@ -114,6 +115,25 @@ public final class TUIRunner {
         terminal.enter()
         app.model.refreshFromDisk()
         schedule()
+    }
+
+    /// What a short command prints. For the clipboard, which answers at once.
+    private static func output(_ path: String, _ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8)
     }
 
     @discardableResult

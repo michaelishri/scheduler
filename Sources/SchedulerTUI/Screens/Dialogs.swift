@@ -34,6 +34,8 @@ extension TUIApp {
         case newMenu
         case move(String)
         case newToken
+        /// Throw away the edits to the script at this path?
+        case revert(String)
     }
 
     private func currentDialog() -> Dialog? {
@@ -190,6 +192,17 @@ extension TUIApp {
                 self?.model.askForNewGroup(moving: jobID)
             })
             return Dialog(id: "move:\(jobID)", title: "Move “\(entry.job.name)” to", choices: choices, vertical: true, cancel: cancel)
+        case .revert(let path):
+            guard let document = model.unsavedDocuments.first(where: { $0.url.path == path }) else { return nil }
+            return Dialog(
+                id: "revert:\(path)", title: "Revert \(document.url.lastPathComponent)?",
+                message: "This throws away the edits and goes back to the saved script.",
+                choices: [cancelChoice, Dialog.Choice(title: "Revert", kind: .danger) { [weak self] in
+                    self?.localDialog = nil
+                    document.revert()
+                }],
+                cancel: cancel
+            )
         case .newToken:
             return Dialog(
                 id: "token", title: "Make a new token?",

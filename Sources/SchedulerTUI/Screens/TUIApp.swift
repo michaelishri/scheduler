@@ -60,6 +60,13 @@ public final class TUIApp {
     var pickingDays = false
     var rememberedSchedules: [ScheduleKind: Schedule] = [:]
 
+    // The Script tab: an editor for each script that is open, and whether the keys type into it.
+    var editors: [String: EditorState] = [:]
+    public var editing = false
+    var editorSize = (width: 80, height: 10)
+    /// What is on the clipboard, for Ctrl-V in the editor.
+    public var pasteText: () -> String? = { nil }
+
     // The question on screen, if any: which answer is highlighted and what has been typed.
     var localDialog: LocalDialog?
     var dialogID: String?
