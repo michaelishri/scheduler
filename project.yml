@@ -27,6 +27,12 @@ targets:
         codeSign: true
         copy:
           destination: executables
+      # Scheduler in the terminal, beside it. People run it as `scheduler`.
+      - target: SchedulerTUICommand
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     settings:
       base:
         PRODUCT_NAME: Scheduler
@@ -57,6 +63,30 @@ targets:
     settings:
       base:
         PRODUCT_NAME: scheduler-mcp
+        SWIFT_VERSION: "6.0"
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+  # scheduler-tui: Scheduler in the terminal, with the same jobs and pages as the app. Its file is
+  # not called "scheduler" because the app's own is "Scheduler", and on a Mac's disk those are one
+  # name. Built from the same source as the package's executable of that name.
+  SchedulerTUICommand:
+    type: tool
+    platform: macOS
+    sources:
+      - Sources/scheduler-tui
+    dependencies:
+      - package: SchedulerPackage
+        product: SchedulerTUI
+      - package: SchedulerPackage
+        product: SchedulerControl
+      - package: SchedulerPackage
+        product: SchedulerCore
+    settings:
+      base:
+        PRODUCT_NAME: scheduler-tui
         SWIFT_VERSION: "6.0"
         SKIP_INSTALL: YES
         ENABLE_HARDENED_RUNTIME: NO

@@ -3,7 +3,7 @@ RELEASE_APP := build/Build/Products/Release/Scheduler.app
 VERSION := $(shell sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
 DIST := build/dist
 
-.PHONY: test project app release dist run walkthrough walkthrough-quick gallery clean
+.PHONY: test project app release dist run tui tui-check tui-gallery walkthrough walkthrough-quick gallery clean
 
 # Core logic tests (no Xcode project needed).
 test:
@@ -32,6 +32,25 @@ dist: project
 
 run: app
 	open $(APP)
+
+# The terminal version, built from this folder: the same jobs as the app.
+tui:
+	swift build --product scheduler-tui
+	.build/debug/scheduler-tui
+
+# Development check for the terminal version: the built command driven in real pseudo-terminals, in
+# throwaway folders under build/tui-check. One copy alone, two together, a terminal that stops
+# reading, and the app (started hidden) taking the jobs over and giving them back.
+tui-check: app
+	swift build
+	python3 -I Scripts/tui-check.py
+
+# The terminal version's screens as text, one file each in build/tui-gallery, to read beside the
+# app's pictures in build/gallery.
+tui-gallery:
+	rm -rf build/tui-gallery
+	SCHEDULER_TUI_FRAMES=$(CURDIR)/build/tui-gallery swift test --filter SchedulerTUITests
+	ls build/tui-gallery | wc -l
 
 # Development check: the built app drives itself through its main actions in a throwaway folder,
 # saving pictures of the window and a pass/fail log to build/walkthrough.
