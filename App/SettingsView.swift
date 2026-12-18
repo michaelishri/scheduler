@@ -291,7 +291,10 @@ struct MCPSettings: View {
     }
 
     private func isFailure(_ state: MCPService.State) -> Bool {
-        if case .failed = state { true } else { false }
+        switch state {
+        case .failed, .commandOnly: true
+        default: false
+        }
     }
 
     private func status(_ state: MCPService.State) -> String {
@@ -299,6 +302,8 @@ struct MCPSettings: View {
         case .off: "Off"
         case .starting: "Starting…"
         case .failed(let why): why
+        case .commandOnly(_, let problem):
+            "\(problem) The scheduler-mcp command still works. Trying the port again every few seconds."
         case .listening(let port): "Listening on 127.0.0.1:\(port)"
         }
     }

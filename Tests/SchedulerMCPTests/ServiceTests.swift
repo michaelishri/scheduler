@@ -179,23 +179,31 @@ import Testing
         await service.shutdown()
     }
 
-    @Test func aPortThatIsTakenIsSaidSo() async throws {
+    @Test func aPortThatIsTakenIsSaidSoAndTheCommandStillConnects() async throws {
         let (_, first, port) = try await start()
         let other = Folder()
         let second = MCPService(engine: other.makeEngine(), access: MCPAccess(support: other.support), version: "test")
+        second.retryInterval = .milliseconds(200)
         second.update(enabled: true, port: port)
         await second.settled()
-        #expect(second.state == .failed("Port \(port) is in use by another app. Choose another port."))
-        // The one that had the port is untouched, and the other left nothing half-open.
+        #expect(second.state == .commandOnly(port: port, problem: "Port \(port) is in use by another app. Choose another port."))
+        // The one that had the port is untouched.
         #expect(try await post(port: port, token: first.token).status == 200)
-        #expect(!other.exists("support/mcp.sock"))
+        // The command's socket does not wait for the port: an agent launching scheduler-mcp gets in.
+        let joined = MCPAccess.connect(to: second.access.socketPath)
+        #expect(joined != nil)
+        joined.map { _ = close($0) }
 
-        // It comes up once the port is free.
+        // Once the port is free it is taken without anyone switching MCP off and on.
         await first.shutdown()
-        second.update(enabled: true, port: port)
-        await second.settled()
+        let deadline = Date().addingTimeInterval(10)
+        while second.state != .listening(port: port), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(second.state == .listening(port: port))
+        #expect(try await post(port: port, token: second.token).status == 200)
         await second.shutdown()
+        #expect(!other.exists("support/mcp.sock"))
     }
 
     // MARK: The command
