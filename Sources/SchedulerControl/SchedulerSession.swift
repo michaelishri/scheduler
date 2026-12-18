@@ -44,6 +44,27 @@ extension SchedulerSession {
     public func latest(_ job: String) -> RunRecord? { runs[job]?.first }
     public func run(_ id: String, job: String) -> RunRecord? { runs[job]?.first { $0.id == id } }
 
+    /// The jobs of a group, in its order.
+    public func entries(in group: String) -> [JobEntry] { state.entries.filter { $0.groupID == group } }
+    /// The jobs that are in no group.
+    public var looseEntries: [JobEntry] { state.entries.filter { $0.groupID == nil } }
+
+    /// What a job is doing, as the lists show it. The same rule as `Engine.status(of:)`.
+    public func status(of id: String) -> JobStatus {
+        guard let entry = entry(id) else { return .new }
+        if isRunning(id) { return .running }
+        if entry.error != nil { return .fileError }
+        // Pausing stops a schedule, so a job without one is never paused.
+        if !entry.job.enabled, !entry.job.isManual { return .paused }
+        switch latest(id)?.status {
+        case .succeeded: return .succeeded
+        case .failed: return .failed
+        case .stopped: return .stopped
+        case .running: return .running
+        case nil: return .new
+        }
+    }
+
     /// Starts a job now. Nil when it is already running or cannot be used.
     @discardableResult
     public func run(_ job: String) async throws -> RunRecord? {

@@ -34,7 +34,7 @@ public final class SessionKeeper {
     /// Goes up each time `session` becomes a different one.
     public private(set) var generation = 0
 
-    /// Called with each new session, before anything can happen in it: the place to set its callbacks.
+    /// Called with each new session, ready to show: its jobs are loaded. The place to set its callbacks.
     @ObservationIgnored public var onSession: (@MainActor (any SchedulerSession) -> Void)?
 
     /// How long a copy that has the lock may stay silent before `phase` says so.
@@ -99,8 +99,9 @@ public final class SessionKeeper {
                     self.phase = .starting
                     self.establish(joinOnlyFor: self.handoverGrace)
                 }
-                adopt(local, .owner)
+                // Loaded before it is shown, so whatever was on screen can be found in it again.
                 local.start()
+                adopt(local, .owner)
                 return
             }
             do {

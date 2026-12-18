@@ -28,8 +28,8 @@ import Testing
         var sessions = 0
         keeper.onSession = { session in
             sessions += 1
-            // Before anything has happened in it: the jobs are not loaded yet.
-            #expect(session.entries.isEmpty)
+            // Ready to show when it is handed over.
+            #expect(session.entries.map(\.id) == ["alpha"])
         }
         #expect(keeper.phase == .starting && keeper.session == nil)
         keeper.start()
