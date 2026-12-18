@@ -27,6 +27,9 @@ public final class AppSettings {
     /// The most of the window the sidebar may take.
     public nonisolated static let maxSidebarShare: Double = 0.4
     public nonisolated static let defaultMCPPort = 47821
+    /// The terminal version's sidebar, in cells: as it starts, and the narrowest it can be made.
+    public nonisolated static let defaultTerminalSidebarWidth = 30
+    public nonisolated static let minTerminalSidebarWidth = 22
 
     /// The width to show the sidebar at in a window this wide: what was asked for, within the limits.
     public nonisolated static func sidebarWidth(wanted: Double, window: Double) -> Double {
@@ -53,6 +56,8 @@ public final class AppSettings {
     public var collapsedGroups: Set<String> { didSet { defaults.set(collapsedGroups.sorted(), forKey: Key.collapsedGroups) } }
     /// How wide the sidebar was last dragged. The window shows it no wider than its own limit allows.
     public var sidebarWidth: Double { didSet { defaults.set(sidebarWidth, forKey: Key.sidebarWidth) } }
+    /// The sidebar's width in the terminal version, in cells. The app does not use it.
+    public var terminalSidebarWidth: Int { didSet { defaults.set(terminalSidebarWidth, forKey: Key.terminalSidebarWidth) } }
     /// Whether agents may connect over MCP. Off until switched on.
     public var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: Key.mcpEnabled) } }
     /// The port on this Mac that MCP clients connect to.
@@ -74,6 +79,7 @@ public final class AppSettings {
         static let externalEditor = "externalEditorPath"
         static let collapsedGroups = "collapsedGroups"
         static let sidebarWidth = "sidebarWidth"
+        static let terminalSidebarWidth = "terminalSidebarWidth"
         static let mcpEnabled = "mcpEnabled"
         static let mcpPort = "mcpPort"
     }
@@ -90,6 +96,7 @@ public final class AppSettings {
         externalEditorPath = stored.externalEditorPath
         collapsedGroups = stored.collapsedGroups
         sidebarWidth = stored.sidebarWidth
+        terminalSidebarWidth = stored.terminalSidebarWidth
         mcpEnabled = stored.mcpEnabled
         mcpPort = stored.mcpPort
 
@@ -113,6 +120,7 @@ public final class AppSettings {
         var externalEditorPath: String?
         var collapsedGroups: Set<String>
         var sidebarWidth: Double
+        var terminalSidebarWidth: Int
         var mcpEnabled: Bool
         var mcpPort: Int
 
@@ -129,6 +137,8 @@ public final class AppSettings {
             collapsedGroups = Set(defaults.stringArray(forKey: Key.collapsedGroups) ?? [])
             let width = defaults.object(forKey: Key.sidebarWidth) as? Double ?? AppSettings.defaultSidebarWidth
             sidebarWidth = width.isFinite ? max(width, AppSettings.minSidebarWidth) : AppSettings.defaultSidebarWidth
+            let cells = defaults.object(forKey: Key.terminalSidebarWidth) as? Int ?? AppSettings.defaultTerminalSidebarWidth
+            terminalSidebarWidth = min(max(cells, AppSettings.minTerminalSidebarWidth), 200)
             mcpEnabled = defaults.object(forKey: Key.mcpEnabled) as? Bool ?? false
             let port = defaults.object(forKey: Key.mcpPort) as? Int ?? AppSettings.defaultMCPPort
             mcpPort = (1024...65535).contains(port) ? port : AppSettings.defaultMCPPort
@@ -149,6 +159,7 @@ public final class AppSettings {
         if externalEditorPath != stored.externalEditorPath { externalEditorPath = stored.externalEditorPath }
         if collapsedGroups != stored.collapsedGroups { collapsedGroups = stored.collapsedGroups }
         if sidebarWidth != stored.sidebarWidth { sidebarWidth = stored.sidebarWidth }
+        if terminalSidebarWidth != stored.terminalSidebarWidth { terminalSidebarWidth = stored.terminalSidebarWidth }
         if mcpEnabled != stored.mcpEnabled { mcpEnabled = stored.mcpEnabled }
         if mcpPort != stored.mcpPort { mcpPort = stored.mcpPort }
     }

@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "SchedulerControl", targets: ["SchedulerControl"]),
         .library(name: "SchedulerTUI", targets: ["SchedulerTUI"]),
         .executable(name: "scheduler-mcp", targets: ["scheduler-mcp"]),
+        .executable(name: "scheduler-tui", targets: ["scheduler-tui"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.4.0"),
@@ -31,6 +32,8 @@ let package = Package(
         .target(name: "SchedulerTUI", dependencies: ["SchedulerCore", "SchedulerControl"]),
         // The command an MCP client launches: it joins the client to the running app.
         .executableTarget(name: "scheduler-mcp", dependencies: ["SchedulerCore"]),
+        // The command people type: `scheduler`. Named apart from the app, whose file is "Scheduler".
+        .executableTarget(name: "scheduler-tui", dependencies: ["SchedulerTUI", "SchedulerControl", "SchedulerCore"]),
         .testTarget(
             name: "SchedulerCoreTests",
             dependencies: ["SchedulerCore"]

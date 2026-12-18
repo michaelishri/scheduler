@@ -184,8 +184,10 @@ public struct EditorBuffer: Sendable {
         let at = index(cursor)
         let head = String(line[..<at]), tail = String(line[at...])
         if pieces.count == 1 {
-            lines[cursor.line] = head + pieces[0] + tail
-            cursor.column += pieces[0].count
+            // Counted after joining: a piece may complete the character before it (an accent, part of an emoji).
+            let before = head + pieces[0]
+            lines[cursor.line] = before + tail
+            cursor.column = before.count
         } else {
             var new = pieces
             new[0] = head + new[0]
