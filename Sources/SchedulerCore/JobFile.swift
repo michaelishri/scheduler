@@ -45,6 +45,7 @@ public enum JobDocument: Equatable, Sendable {
 ///
 ///     name: Renew certificates
 ///     run: ~/scripts/renew-certs.sh
+///     args: [--all, "Jane Doe"]   # optional, passed to the script as they are
 ///     at: "09:30"        # or  every: 15m. With neither, the job only runs when started.
 ///     days: [mon]        # optional, with "at"
 ///     enabled: false     # optional, default true
@@ -62,7 +63,7 @@ public enum JobDocument: Equatable, Sendable {
 /// A job in a group may carry `id: …`, which ties its run history to it. Without one, the id is made
 /// from the name, so the app only writes `id` where the name alone would give a different one.
 public enum JobFile {
-    public static let knownKeys = ["name", "run", "every", "at", "days", "enabled"]
+    public static let knownKeys = ["name", "run", "args", "every", "at", "days", "enabled"]
     static let groupKeys = ["name", "jobs"]
     static let groupJobKeys = ["id"] + knownKeys
 
@@ -191,6 +192,8 @@ public enum JobFile {
             }
         }
 
+        let arguments = try self.arguments(from: values["args"], line: keyLines["args"])
+
         var ownID: String?
         if let raw = try fields.value("id") {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
@@ -200,7 +203,10 @@ public enum JobFile {
             ownID = trimmed
         }
 
-        let job = Job(id: id, name: name, run: run.trimmingCharacters(in: .whitespaces), schedule: schedule, enabled: enabled)
+        let job = Job(
+            id: id, name: name, run: run.trimmingCharacters(in: .whitespaces), arguments: arguments,
+            schedule: schedule, enabled: enabled
+        )
         return (job, ownID)
     }
 
@@ -272,6 +278,20 @@ public enum JobFile {
         guard let number = Int(match.1) else { return nil }
         let unit = match.2.map(String.init) ?? "m"
         return unit.hasPrefix("h") ? number * 60 : number
+    }
+
+    private static func arguments(from node: Node?, line: Int?) throws -> [String] {
+        guard let node else { return [] }
+        if node.null != nil, node.scalar?.style == .plain { return [] }
+        guard case .sequence(let sequence) = node else {
+            throw JobFileError(line: line, message: "“args” should be a list such as [--verbose, \"two words\"].")
+        }
+        return try sequence.map { item in
+            guard let scalar = item.scalar else {
+                throw JobFileError(line: item.mark?.line ?? line, message: "Each of the “args” should be a single value.")
+            }
+            return scalar.string
+        }
     }
 
     private static func days(from node: Node?, line: Int?) throws -> Set<Weekday> {
@@ -375,6 +395,9 @@ public enum JobFile {
         var lines: [String] = []
         if let ownID { lines.append("id: \(scalar(ownID))") }
         lines += ["name: \(scalar(job.name))", "run: \(scalar(job.run))"]
+        if !job.arguments.isEmpty {
+            lines.append("args: [\(job.arguments.map(argument).joined(separator: ", "))]")
+        }
         switch job.schedule {
         case .every(let minutes):
             lines.append("every: \(max(1, minutes))m")
@@ -389,6 +412,11 @@ public enum JobFile {
         // Pausing stops a schedule, so a job without one has nothing to pause.
         if !job.enabled, job.schedule != .manual { lines.append("enabled: false") }
         return lines
+    }
+
+    /// One argument in a flow list: options such as "-v" or "--out=x" stay bare, like other plain words.
+    static func argument(_ value: String) -> String {
+        value.wholeMatch(of: /-{1,2}[A-Za-z0-9_][A-Za-z0-9_.=\/-]*/) != nil ? value : scalar(value)
     }
 
     /// Writes a string as a YAML value, quoting it unless it is obviously safe bare.

@@ -106,7 +106,11 @@ public final class Engine {
         self.locations = locations
         let clock = clock ?? SystemClock()
         now = { clock.now }
-        jobs = JobStore(directory: locations.jobs, cacheDirectory: locations.support.appendingPathComponent("last-valid"))
+        jobs = JobStore(
+            directory: locations.jobs,
+            cacheDirectory: locations.support.appendingPathComponent("last-valid"),
+            counterURL: locations.support.appendingPathComponent("last-job-number")
+        )
         runs = RunStore(root: locations.support.appendingPathComponent("runs"))
         scheduler = Scheduler(clock: clock, calendar: calendar)
         runner = JobRunner(store: runs, now: { clock.now })

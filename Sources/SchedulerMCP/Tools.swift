@@ -154,6 +154,7 @@ public final class SchedulerTools {
             "id": .string(job.id),
             "name": .string(job.name),
             "run": .string(job.run),
+            "args": .array(job.arguments.map(Value.string)),
             "schedule": Self.describe(job.schedule),
             "enabled": .bool(job.enabled),
             "status": .string(Self.name(engine.status(of: job.id))),
@@ -420,12 +421,14 @@ public final class SchedulerTools {
         // Everything is checked before anything is written.
         let name = try name(arguments)
         let run = try arguments.optionalString("run") ?? ""
+        let args = try arguments.optionalStrings("args") ?? []
         let schedule = try schedule(arguments) ?? .manual
         let enabled = try arguments.optionalBool("enabled") ?? true
         let groupID = try arguments.optionalString("group")
         if let groupID { _ = try group(groupID) }
         var job = try engine.jobs.create(name: name, in: groupID)
         job.run = run
+        job.arguments = args
         job.schedule = schedule
         job.enabled = enabled
         try engine.jobs.update(job)
@@ -440,6 +443,7 @@ public final class SchedulerTools {
         var job = entry.job
         if arguments.has("name") { job.name = try name(arguments) }
         if let run = try arguments.optionalString("run") { job.run = run }
+        if let args = try arguments.optionalStrings("args") { job.arguments = args }
         if let schedule = try schedule(arguments) { job.schedule = schedule }
         if let enabled = try arguments.optionalBool("enabled") { job.enabled = enabled }
         guard job != entry.job else { return describe(entry) }
@@ -543,7 +547,12 @@ extension SchedulerTools {
     private static func number(_ description: String) -> Value { ["type": "integer", "description": .string(description)] }
     private static func flag(_ description: String) -> Value { ["type": "boolean", "description": .string(description)] }
 
-    private static let jobID = text("The job's id, as list_jobs gives it: \"check-disk\", or \"<group id>/<job>\" for a job in a group.")
+    private static let args: Value = [
+        "type": "array",
+        "items": ["type": "string"],
+        "description": "Arguments passed to the script, each one as it is: no shell splits or expands them.",
+    ]
+    private static let jobID = text("The job's id, as list_jobs gives it: \"SCH-12\", or \"<group id>/<job>\" for a job in a group.")
     private static let groupID = text("The group's id, as list_jobs gives it.")
     private static let waitSeconds = number("How long to wait for the end before answering, in seconds, up to 600. Default 0: answer at once.")
     private static let scheduleFields: [String: Value] = [
@@ -669,6 +678,7 @@ extension SchedulerTools {
                     [
                         "name": text("The job's name."),
                         "run": text("The script's path. May start with ~."),
+                        "args": args,
                         "group": text("Put it at the end of this group. Left out, the job stands on its own."),
                         "enabled": flag("False to create it paused, so its schedule does not start it. Default true."),
                     ].merging(scheduleFields) { first, _ in first }, required: ["name"]),
@@ -679,12 +689,13 @@ extension SchedulerTools {
         Definition(
             tool: Tool(
                 name: "update_job",
-                description: "Changes a job's name, script path, schedule or whether it is paused. Only what is given changes.",
+                description: "Changes a job's name, script path, arguments, schedule or whether it is paused. Only what is given changes.",
                 inputSchema: object(
                     [
                         "id": jobID,
                         "name": text("A new name. The id stays the same."),
                         "run": text("A new script path."),
+                        "args": args,
                         "enabled": flag("False pauses the job's schedule; true resumes it."),
                     ].merging(scheduleFields) { first, _ in first }, required: ["id"]),
                 title: "Update job", annotations: change

@@ -131,8 +131,9 @@ public enum ScriptCommand {
     }
 
     /// - Parameter loginShell: run through the user's login shell, so the script sees the same PATH as in Terminal.
-    public static func make(script: URL, loginShell: Bool, shell: String? = nil) -> Command {
-        let direct = directArguments(script)
+    /// - Parameter arguments: passed to the script after its path, each one as it is.
+    public static func make(script: URL, arguments: [String] = [], loginShell: Bool, shell: String? = nil) -> Command {
+        let direct = directArguments(script) + arguments
         guard loginShell else {
             return Command(executable: direct[0], arguments: Array(direct.dropFirst()))
         }

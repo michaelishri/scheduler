@@ -67,15 +67,20 @@ public final class JobStore {
 
     @ObservationIgnored private var states: [String: FileState] = [:]
     @ObservationIgnored private let cacheDirectory: URL
+    /// Remembers the highest SCH- number handed out, so a deleted job's number is not given again.
+    @ObservationIgnored private let counterURL: URL?
     @ObservationIgnored private let files = FileManager.default
     @ObservationIgnored private var watcher: DirectoryWatcher?
 
     /// - Parameters:
     ///   - directory: where the job files live.
     ///   - cacheDirectory: where the last valid copy of each file is kept, for use while a file is broken.
-    public init(directory: URL, cacheDirectory: URL) {
+    ///   - counterURL: where the last number given to a new job is kept. Without one, numbers follow on
+    ///     from the highest in the folder.
+    public init(directory: URL, cacheDirectory: URL, counterURL: URL? = nil) {
         self.directory = directory
         self.cacheDirectory = cacheDirectory
+        self.counterURL = counterURL
     }
 
     public func entry(_ id: String) -> JobEntry? { entries.first { $0.id == id } }
@@ -233,6 +238,29 @@ public final class JobStore {
     }
 
     /// A file id nothing else in the folder uses.
+    /// The next id for a new job: SCH- and one more than any number used so far, in any file.
+    private func nextJobID() -> String {
+        var highest = counterURL
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        for state in states.values {
+            switch state.document {
+            case .job: highest = max(highest, Job.number(in: state.id) ?? 0)
+            case .group(let group): highest = group.jobs.compactMap { Job.number(in: $0.id) }.reduce(highest, max)
+            }
+        }
+        var number = highest + 1
+        while files.fileExists(atPath: directory.appendingPathComponent("\(Job.numberedPrefix)\(number).yaml").path)
+            || files.fileExists(atPath: directory.appendingPathComponent("\(Job.numberedPrefix)\(number).yml").path) {
+            number += 1
+        }
+        if let counterURL {
+            try? files.createDirectory(at: counterURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "\(number)\n".write(to: counterURL, atomically: true, encoding: .utf8)
+        }
+        return Job.numberedPrefix + String(number)
+    }
+
     private func freeFileID(_ base: String) -> String {
         var id = base
         var counter = 2
@@ -259,18 +287,17 @@ public final class JobStore {
         try save(.group(group), id: groupID)
     }
 
-    /// Creates a new job: on its own, in a new file with a free id made from the name, or at the end of a group.
-    /// A job in a group starts with no schedule, since a group is usually run in order by hand.
+    /// Creates a new job, with the next SCH- id: on its own, in a new file named after the id, or at the end
+    /// of a group. A job in a group starts with no schedule, since a group is usually run in order by hand.
     @discardableResult
     public func create(name: String = "New job", in groupID: String? = nil) throws -> Job {
         guard let groupID else {
-            let job = Job(id: freeFileID(Self.slug(name)), name: name, run: "", schedule: .every(minutes: 60), enabled: true)
+            let job = Job(id: nextJobID(), name: name, run: "", schedule: .every(minutes: 60), enabled: true)
             try save(.job(job), id: job.id)
             return job
         }
         var group = try requireGroup(groupID)
-        var taken = Set(group.jobs.map { Job.localID(of: $0.id) })
-        let local = JobFile.free(Self.slug(name), taken: &taken)
+        let local = nextJobID()
         let job = Job(id: Job.id(group: groupID, local: local), name: name, run: "", schedule: .manual, enabled: true)
         group.jobs.append(job)
         try save(.group(group), id: groupID)

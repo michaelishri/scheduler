@@ -36,6 +36,34 @@ import Testing
         #expect(try JobFile.decode("name: a\nrun: b\nevery: 45\n", id: "x").schedule == .every(minutes: 45))
     }
 
+    @Test func argumentsAreAListAndRoundTrip() throws {
+        let job = try JobFile.decode("name: a\nrun: b\nargs: [--all, \"Jane Doe\", 'it''s', 3]\n", id: "x")
+        #expect(job.arguments == ["--all", "Jane Doe", "it's", "3"])
+        #expect(try JobFile.decode("name: a\nrun: b\nargs:\n  - -v\n  - x y\n", id: "x").arguments == ["-v", "x y"])
+        #expect(try JobFile.decode("name: a\nrun: b\nargs:\n", id: "x").arguments == [])
+        #expect(failure("name: a\nrun: b\nargs: -v\n")?.line == 3)
+        #expect(failure("name: a\nrun: b\nargs: [[x]]\n") != nil)
+
+        var tricky = Job(id: "x", name: "a", run: "b", schedule: .manual)
+        tricky.arguments = ["-v", "--out=/tmp/x", "two words", "", "a,b", "[x]", "#", "true", "say \"hi\"", "- dash"]
+        let text = JobFile.encode(tricky)
+        #expect(text.hasPrefix("name: a\nrun: b\nargs: [-v, --out=/tmp/x, two words, \"\", "))
+        #expect(try JobFile.decode(text, id: "x").arguments == tricky.arguments)
+        // No arguments, no line.
+        #expect(!JobFile.encode(Job(id: "x", name: "a", run: "b", schedule: .manual)).contains("args"))
+    }
+
+    @Test func shellWordsSplitAndJoin() {
+        #expect(ShellWords.split(#"--to "Jane Doe"  -v 'a "b"' c\ d"#) == ["--to", "Jane Doe", "-v", #"a "b""#, "c d"])
+        #expect(ShellWords.split(#"x "" ''"#) == ["x", "", ""])
+        #expect(ShellWords.split("  ") == [])
+        #expect(ShellWords.split(#"say "hi"#) == nil)
+        #expect(ShellWords.split(#"end\"#) == nil)
+        let words = ["-v", "two words", "", "it's", #"a "b""#, "$HOME"]
+        #expect(ShellWords.join(words) == #"-v 'two words' '' 'it'\''s' 'a "b"' '$HOME'"#)
+        #expect(ShellWords.split(ShellWords.join(words)) == words)
+    }
+
     @Test func allowsAJobWithNoScriptYet() throws {
         let job = try JobFile.decode("name: New job\nrun: \"\"\nevery: 60m\n", id: "new-job")
         #expect(job.run == "")

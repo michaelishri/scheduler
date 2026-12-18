@@ -151,7 +151,7 @@ import Testing
         #expect(!olderInfo.isStateless && olderInfo.protocolVersion == "2025-11-25")
         #expect(try await older.listTools().tools.count == 17)
         let made = try await older.callTool(name: "create_job", arguments: ["name": "From an older client"])
-        #expect(!made.isError && engine.jobs.entry("from-an-older-client") != nil)
+        #expect(!made.isError && engine.jobs.entry("SCH-1")?.job.name == "From an older client")
         await older.disconnect()
 
         // Without the token no client gets anywhere.
