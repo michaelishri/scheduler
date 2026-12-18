@@ -7,7 +7,7 @@ public final class ControlClient: @unchecked Sendable {
     private var connection: LineConnection!
     private let state = NSLock()
     private var nextRequest = 1
-    private var pending: [Int: CheckedContinuation<ControlResult, any Error>] = [:]
+    private var pending: [Int: @MainActor @Sendable (Result<ControlResult, any Error>) -> Void] = [:]
     private var closed = false
     private let onEvent: @MainActor @Sendable (ControlEvent) -> Void
     private let onClose: @MainActor @Sendable () -> Void
@@ -16,6 +16,8 @@ public final class ControlClient: @unchecked Sendable {
     ///
     /// `onEvent` and `onClose` are called on the main actor, in the order things arrived. A reply
     /// is delivered in that same order, so what the owner sent before it has been handled by then.
+    /// (A task waiting in `send` picks up a moment after its reply is delivered, so events that
+    /// came just after the reply may have been handled too. Where that matters, use `request`.)
     public init?(
         path: String,
         onEvent: @escaping @MainActor @Sendable (ControlEvent) -> Void = { _ in },
@@ -46,9 +48,9 @@ public final class ControlClient: @unchecked Sendable {
                     let waiter = pending.removeValue(forKey: id)
                     state.unlock()
                     if let result = envelope.result {
-                        waiter?.resume(returning: result)
+                        waiter?(.success(result))
                     } else {
-                        waiter?.resume(throwing: ControlError(envelope.error ?? "The request could not be carried out."))
+                        waiter?(.failure(ControlError(envelope.error ?? "The request could not be carried out.")))
                     }
                 }
             }
@@ -63,7 +65,7 @@ public final class ControlClient: @unchecked Sendable {
                 let waiters = pending
                 pending = [:]
                 state.unlock()
-                for waiter in waiters.values { waiter.resume(throwing: ControlError.disconnected) }
+                for (_, waiter) in waiters.sorted(by: { $0.key < $1.key }) { waiter(.failure(ControlError.disconnected)) }
                 onClose()
             }
         }
@@ -74,18 +76,25 @@ public final class ControlClient: @unchecked Sendable {
     @discardableResult
     public func send(_ request: ControlRequest) async throws -> ControlResult {
         try await withCheckedThrowingContinuation { continuation in
-            state.lock()
-            guard !closed else {
-                state.unlock()
-                continuation.resume(throwing: ControlError.disconnected)
-                return
-            }
-            let id = nextRequest
-            nextRequest += 1
-            pending[id] = continuation
-            state.unlock()
-            connection.send(ControlEnvelope.encode(ControlEnvelope(id: id, request: request)))
+            self.request(request) { continuation.resume(with: $0) }
         }
+    }
+
+    /// Asks the owner for something. `completion` is called on the main actor with the reply, at
+    /// its exact place among the events: after every event the owner sent before it, before any
+    /// it sent after.
+    public func request(_ request: ControlRequest, completion: @escaping @MainActor @Sendable (Result<ControlResult, any Error>) -> Void) {
+        state.lock()
+        guard !closed else {
+            state.unlock()
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion(.failure(ControlError.disconnected)) } }
+            return
+        }
+        let id = nextRequest
+        nextRequest += 1
+        pending[id] = completion
+        state.unlock()
+        connection.send(ControlEnvelope.encode(ControlEnvelope(id: id, request: request)))
     }
 
     /// Sends a request without waiting for the reply, for when this copy is on its way out.

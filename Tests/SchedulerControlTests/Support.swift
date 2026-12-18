@@ -45,9 +45,20 @@ final class Folder {
         write("jobs/\(id).yaml", "name: \(id)\nrun: \(path)\n")
     }
 
+    /// A session that runs this folder's jobs, not started yet. `lock` must be held.
+    @MainActor
+    func makeLocal(lock: OwnerLock, kind: String = OwnerLock.terminal) -> LocalSession {
+        let local = LocalSession(
+            engine: makeEngine(started: false), lock: lock,
+            me: Participant(kind: kind, version: "test"), controlPath: access.controlSocketPath
+        )
+        local.watchesFolder = false
+        return local
+    }
+
     /// An engine on this folder. What it deletes goes to the folder's own "trash".
     @MainActor
-    func makeEngine() -> Engine {
+    func makeEngine(started: Bool = true) -> Engine {
         let engine = Engine(locations: .init(jobs: jobs, support: support))
         engine.runner.useLoginShell = false
         engine.runner.killGrace = 1
@@ -56,7 +67,7 @@ final class Folder {
             try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: url, to: bin.appendingPathComponent(url.lastPathComponent))
         }
-        engine.start(watching: false)
+        if started { engine.start(watching: false) }
         return engine
     }
 }
@@ -111,8 +122,9 @@ final class Owner {
     let host: TestHost
     let server: ControlServer
 
-    init(_ folder: Folder, kind: String = OwnerLock.terminal) throws {
-        lock = OwnerLock(support: folder.support)
+    /// `holding` is a lock already taken for this owner, as after a take-over.
+    init(_ folder: Folder, kind: String = OwnerLock.terminal, holding: OwnerLock? = nil) throws {
+        lock = holding ?? OwnerLock(support: folder.support)
         #expect(lock.acquire(as: kind))
         engine = folder.makeEngine()
         host = TestHost(engine: engine, lock: lock)
