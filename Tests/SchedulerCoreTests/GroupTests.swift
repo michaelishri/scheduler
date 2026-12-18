@@ -670,7 +670,9 @@ import Testing
     }
 
     @Test func isRememberedWithTheOtherNewSettings() throws {
-        let name = "scheduler-tests-\(UUID().uuidString)"
+        // Named by a path, the store's file is kept there and goes with the folder.
+        let folder = TempFolder()
+        let name = folder.url.appendingPathComponent("prefs").path
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = AppSettings(defaults: defaults)

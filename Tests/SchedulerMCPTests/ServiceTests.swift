@@ -305,8 +305,9 @@ import Testing
     }
 
     @Test func theCommandSaysWhenMCPIsSwitchedOff() async throws {
-        // Preferences of its own, so nothing here reads or changes the app's.
-        let domain = "scheduler-tests-\(UUID().uuidString)"
+        // Preferences of its own, so nothing here reads or changes the app's. Named by a path, the
+        // store's file is kept in the throwaway folder and goes with it.
+        let domain = folder.url.appendingPathComponent("prefs").path
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         defaults.set(false, forKey: MCPAccess.enabledKey)

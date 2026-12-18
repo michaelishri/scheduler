@@ -13,14 +13,13 @@ final class Folder: @unchecked Sendable {
     init() {
         // Short, because a socket's path has to fit in about a hundred bytes.
         url = URL(fileURLWithPath: "/private/tmp/sched-tui-\(UUID().uuidString.prefix(8))")
-        defaultsName = "scheduler-tui-tests-\(UUID().uuidString)"
+        // A store named by a path keeps its file there, so it goes when the folder does and
+        // nothing is left in ~/Library/Preferences.
+        defaultsName = url.appendingPathComponent("prefs").path
         try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
-    deinit {
-        try? FileManager.default.removeItem(at: url)
-        UserDefaults().removePersistentDomain(forName: defaultsName)
-    }
+    deinit { try? FileManager.default.removeItem(at: url) }
 
     var jobs: URL { url.appendingPathComponent("jobs") }
     var support: URL { url.appendingPathComponent("support") }

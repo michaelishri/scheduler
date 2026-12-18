@@ -228,7 +228,9 @@ import Testing
 @MainActor
 @Suite struct AppSettingsTests {
     @Test func valuesAreStoredAndReadBack() {
-        let name = "scheduler-tests-\(UUID().uuidString)"
+        // Named by a path, the store's file is kept there and goes with the folder.
+        let folder = TempFolder()
+        let name = folder.url.appendingPathComponent("prefs").path
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
 
@@ -253,7 +255,9 @@ import Testing
 
     /// Another copy of Scheduler changed the preferences: this one reads them again.
     @Test func reloadPicksUpWhatAnotherCopyStored() {
-        let name = "scheduler-tests-\(UUID().uuidString)"
+        // Named by a path, the store's file is kept there and goes with the folder.
+        let folder = TempFolder()
+        let name = folder.url.appendingPathComponent("prefs").path
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let mine = AppSettings(defaults: defaults), theirs = AppSettings(defaults: UserDefaults(suiteName: name)!)
