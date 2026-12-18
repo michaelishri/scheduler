@@ -97,4 +97,8 @@ MainActor.assumeIsolated {
     runner.start()
 }
 
-dispatchMain()
+// The main thread itself serves the main queue. `dispatchMain()` would hand the queue to another
+// thread, and parts of Foundation wait for "the main thread": saving a preference tells its
+// observers there, and would wait for ever. The timer only keeps the run loop from ending.
+Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in }
+RunLoop.main.run()
