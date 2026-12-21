@@ -3,7 +3,7 @@ import Observation
 
 public enum RunTrigger: String, Codable, Sendable {
     /// By its own schedule, by hand, as part of its group being run, or by an agent connected over MCP.
-    case schedule, manual, group, agent
+    case schedule, manual, group, agent, afterSuccess
 }
 
 public enum RunStatus: String, Codable, Sendable {
@@ -17,6 +17,9 @@ public struct RunRecord: Codable, Identifiable, Equatable, Sendable {
     public var start: Date
     public var end: Date?
     public var trigger: RunTrigger
+    public var startTrigger: StartTrigger?
+    public var sourceName: String?
+    public var sourceRunID: String?
     public var status: RunStatus
     public var exitCode: Int32?
     public var signal: Int32?
@@ -126,7 +129,7 @@ public final class RunStore {
 
     // MARK: Recording a run
 
-    public func begin(jobID: String, trigger: RunTrigger, at start: Date) -> RunRecord {
+    public func begin(jobID: String, trigger: RunTrigger, at start: Date, cause: StartTrigger? = nil, sourceName: String? = nil, sourceRunID: String? = nil) -> RunRecord {
         let folder = self.folder(jobID)
         try? files.createDirectory(at: folder, withIntermediateDirectories: true)
         // Live output and open files are looked up by run id alone, so an id must be unique across every job:
@@ -137,7 +140,7 @@ public final class RunStore {
             id = "\(Self.stamp(start))-\(counter)"
             counter += 1
         }
-        let record = RunRecord(id: id, jobID: jobID, start: start, end: nil, trigger: trigger, status: .running, exitCode: nil, signal: nil, truncated: false)
+        let record = RunRecord(id: id, jobID: jobID, start: start, end: nil, trigger: trigger, startTrigger: cause, sourceName: sourceName, sourceRunID: sourceRunID, status: .running, exitCode: nil, signal: nil, truncated: false)
         files.createFile(atPath: logURL(jobID, id).path, contents: nil)
         open[id] = OpenRun(jobID: jobID, handle: try? FileHandle(forWritingTo: logURL(jobID, id)))
         liveOutput[id] = ""

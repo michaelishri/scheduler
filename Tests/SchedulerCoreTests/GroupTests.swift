@@ -169,6 +169,32 @@ import Testing
         folder.write("jobs/caches.yaml", "name: Clean caches\nrun: /c\n")
     }
 
+    @Test func descriptionsAndSearch() throws {
+        let store = makeStore()
+        let group = try store.createGroup(name: "Café", description: "first\n\n  second\n")
+        var job = try store.create(name: "Report")
+        job.run = "~/scripts/monthly.sh"
+        job.description = "  héllo\n\n# notes: 😀\n\n"
+        try store.update(job)
+        #expect(try JobFile.decode(JobFile.encode(job), id: job.id) == job)
+        let id = try store.move(job.id, toGroup: group.id)
+        let loaded = makeStore()
+        loaded.reload()
+        let entry = try #require(loaded.entry(id))
+        let parent = try #require(loaded.group(group.id))
+        #expect(parent.description == group.description)
+        #expect(entry.job.description == job.description)
+        for term in ["REPORT", "hello", "monthly", "cafe", "second", "  "] {
+            #expect(entry.job.matches(term, group: parent))
+        }
+        #expect(!entry.job.matches("absent", group: parent))
+        try loaded.updateGroup(group.id, description: "")
+        let loose = try loaded.removeFromGroup(id)
+        #expect(loaded.entry(loose)?.job.description == job.description)
+        #expect(loaded.group(group.id)?.description == "")
+        #expect(throws: JobFileError.self) { try JobFile.decode("name: a\nrun: b\ndescription: []", id: "a") }
+    }
+
     @Test func loadsGroupsThenJobsOnTheirOwn() {
         writeSamples()
         let store = makeStore()
@@ -354,6 +380,148 @@ import Testing
     func writeGroup(_ jobs: [(String, String)]) {
         let lines = jobs.map { "  - name: \($0.0)\n    run: \($0.1)\n" }.joined()
         folder.write("jobs/release.yaml", "name: Release\njobs:\n\(lines)")
+    }
+
+    @Test func triggerClockAndYAML() throws {
+        let job = try JobFile.decode("""
+        name: Publish
+        run: publish.sh
+        start_triggers:
+          - every: 15m
+          - every: 30m
+          - at: "09:00"
+            days: [mon]
+          - after_success: release/build
+        """, id: "publish")
+        #expect(try JobFile.decode(JobFile.encode(job), id: job.id) == job)
+        for bad in ["  - every: 15m\n  - every: 15m", "  - after_success: x\n    at: 09:00", "  - every: 1h\nevery: 15m"] {
+            #expect(throws: JobFileError.self) {
+                try JobFile.decode("name: A\nrun: a\nstart_triggers:\n" + bad, id: "a")
+            }
+        }
+        let clock = FakeClock(date("2026-12-21 08:59:00"))
+        let timer = Scheduler(clock: clock, calendar: testCalendar())
+        var count = 0
+        timer.onDue = { _, _ in count += 1 }
+        timer.setJobs([job])
+        clock.advance(to: date("2026-12-21 09:30:00"))
+        #expect(count == 3)
+        clock.sleep(until: date("2026-12-28 10:06:00"))
+        #expect(count == 4)
+        #expect(timer.nextRuns[job.id] == date("2026-12-28 10:15:00"))
+    }
+
+    @Test func triggerExternalEditsAndRollback() async throws {
+        let target = "name: Publish\nrun: \(step("publish"))\nstart_triggers:\n  - after_success: build\n  - every: 15m\n"
+        let source = "name: Build\nrun: \(step("build"))\n"
+        folder.write("jobs/publish.yaml", target)
+        let engine = makeEngine()
+        engine.start(watching: false)
+        let jobs = engine.jobs
+        #expect(jobs.problem(source: "build", target: "publish") != nil)
+        folder.write("jobs/build.yaml", source + "start_triggers:\n  - after_success: publish\n")
+        jobs.reload()
+        #expect(jobs.problem(source: "build", target: "publish")?.contains("Circular") == true)
+        #expect(engine.scheduler.nextRuns["publish"] != nil)
+        engine.runNow("build")
+        #expect(await settled { !engine.isRunning("build") })
+        #expect(engine.runs.latest("publish") == nil)
+        folder.write("jobs/build.yaml", source)
+        jobs.reload()
+        #expect(jobs.problem(source: "build", target: "publish") == nil)
+        engine.runNow("build")
+        #expect(await settled { engine.runs.latest("publish")?.status == .succeeded })
+        jobs.trash = { _ in throw JobStoreError("Cannot trash") }
+        #expect(throws: JobStoreError.self) { try engine.delete("build") }
+        #expect(folder.read("jobs/publish.yaml") == target)
+        #expect(jobs.entry("publish")?.job.startTriggers.count == 2)
+    }
+
+    @Test func triggerDeletingGroupRemovesOnlyLinkedTriggers() throws {
+        writeGroup([("build", step("build")), ("test", step("test"))])
+        let engine = makeEngine()
+        engine.start(watching: false)
+        let job = try engine.jobs.create { job in
+            job.enabled = false
+            job.startTriggers = [.afterSuccess(jobID: "release/build"), .afterSuccess(jobID: "release/test")]
+        }
+        try engine.deleteGroup("release")
+        #expect(engine.jobs.entry(job.id)?.job.isManual == true)
+        #expect(engine.jobs.entry(job.id)?.job.enabled == true)
+    }
+
+    @Test func triggerLinksFollowMovesAndDeletion() throws {
+        writeGroup([("build", step("build")), ("publish", step("publish"))])
+        let engine = makeEngine()
+        engine.start(watching: false)
+        let store = engine.jobs
+        var publish = try #require(store.entry("release/publish")?.job)
+        publish.startTriggers = [.afterSuccess(jobID: "release/build"), .every(minutes: 5)]
+        try store.update(publish)
+        var build = try #require(store.entry("release/build")?.job)
+        build.startTriggers = [.afterSuccess(jobID: publish.id)]
+        #expect(throws: JobStoreError.self) { try store.update(build) }
+        let loose = try #require(try engine.removeFromGroup(build.id))
+        #expect(store.entry(publish.id)?.job.startTriggers.first?.source == loose)
+        _ = try engine.move(loose, toGroup: "release")
+        let restarted = makeEngine()
+        restarted.start(watching: false)
+        #expect(restarted.jobs.entry(publish.id)?.job == publish)
+        try restarted.delete(build.id)
+        #expect(restarted.jobs.entry(publish.id)?.job.startTriggers == [.every(minutes: 5)])
+    }
+
+    @Test(arguments: [GroupRun.Mode.inOrder, .together])
+    func triggerChainRespectsGroup(_ mode: GroupRun.Mode) async throws {
+        writeGroup([("build", step("build")), ("publish", step("publish"))])
+        let engine = makeEngine()
+        engine.start(watching: false)
+        let check = try engine.jobs.create(name: "Check") { job in
+            job.run = step("check")
+            job.startTriggers = [.afterSuccess(jobID: "release/build")]
+        }
+        var publish = try #require(engine.jobs.entry("release/publish")?.job)
+        publish.startTriggers = [.afterSuccess(jobID: check.id), .afterSuccess(jobID: "release/build")]
+        try engine.jobs.update(publish)
+        #expect(engine.runGroup("release", mode: mode))
+        #expect(await settled { engine.runner.running.isEmpty && !engine.isRunningGroup("release") })
+        #expect(engine.runs.runs[publish.id]?.count == 1)
+        let record = try #require(engine.runs.latest(check.id))
+        #expect(record.sourceRunID == engine.runs.latest("release/build")?.id)
+        #expect(record.trigger == .afterSuccess)
+        let restarted = makeEngine()
+        restarted.start(watching: false)
+        #expect(restarted.runs.latest(check.id)?.sourceName == "build")
+        #expect(restarted.runner.running.isEmpty)
+    }
+
+    @Test func triggerBusyFailurePauseAndStop() async throws {
+        writeGroup([("build", step("build")), ("bad", step("bad", exit: 1)), ("slow", step("slow", sleep: 5))])
+        let engine = makeEngine()
+        engine.start(watching: false)
+        var target = try engine.jobs.create { job in
+            job.run = step("publish", sleep: 5)
+            job.startTriggers = ["build","bad","slow"].map { .afterSuccess(jobID: "release/" + $0) }
+        }
+        engine.runNow("release/bad")
+        engine.runNow("release/slow")
+        engine.stop("release/slow")
+        #expect(await settled { !engine.isRunning("release/bad") && !engine.isRunning("release/slow") })
+        #expect(engine.runs.latest(target.id) == nil)
+        target.enabled = false
+        try engine.jobs.update(target)
+        engine.runNow("release/build")
+        #expect(await settled { !engine.isRunning("release/build") })
+        #expect(engine.runs.latest(target.id) == nil)
+        target.enabled = true
+        try engine.jobs.update(target)
+        engine.runNow("release/build", trigger: .agent)
+        #expect(await settled { engine.isRunning(target.id) })
+        engine.runNow("release/build")
+        #expect(await settled { !engine.isRunning("release/build") })
+        engine.stop(target.id)
+        #expect(await settled { engine.runner.running.isEmpty })
+        #expect(engine.runs.runs[target.id]?.count == 1)
     }
 
     @Test func runsTheJobsInOrderOneAfterAnother() async throws {

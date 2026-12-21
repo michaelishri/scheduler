@@ -31,7 +31,7 @@ public enum Weekday: String, CaseIterable, Sendable, Codable, Comparable {
 }
 
 /// A wall-clock time, 24-hour.
-public struct TimeOfDay: Equatable, Hashable, Sendable {
+public struct TimeOfDay: Codable, Equatable, Hashable, Sendable {
     public var hour: Int
     public var minute: Int
 
@@ -58,7 +58,31 @@ private extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
 }
 
-/// When a job runs.
+public enum StartTrigger: Hashable, Sendable, Codable {
+    case every(minutes: Int)
+    case at(TimeOfDay, days: Set<Weekday>)
+    case afterSuccess(jobID: String)
+
+    public var source: String? {
+        if case .afterSuccess(let id) = self { return id }
+        return nil
+    }
+
+    public var clockSchedule: Schedule? {
+        switch self {
+        case .every(let minutes): .every(minutes: minutes)
+        case .at(let time, let days): .at(time, days: days)
+        case .afterSuccess: nil
+        }
+    }
+
+    public var normalized: Self {
+        if case .at(let time, let days) = self, days.count == 7 { return .at(time, days: []) }
+        return self
+    }
+}
+
+/// Compatibility with single-schedule callers.
 public enum Schedule: Equatable, Sendable {
     /// Every so many minutes, aligned to the clock from midnight.
     case every(minutes: Int)
@@ -66,6 +90,16 @@ public enum Schedule: Equatable, Sendable {
     case at(TimeOfDay, days: Set<Weekday>)
     /// No schedule: the job runs only when it is started, by hand or as part of its group.
     case manual
+    case triggers([StartTrigger])
+
+    public var startTriggers: [StartTrigger] {
+        switch self {
+        case .manual: []
+        case .every(let minutes): [.every(minutes: minutes)]
+        case .at(let time, let days): [.at(time, days: days)]
+        case .triggers(let items): items
+        }
+    }
 }
 
 /// One job: a script and when to run it.
@@ -75,19 +109,35 @@ public enum Schedule: Equatable, Sendable {
 public struct Job: Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
+    public var description: String = ""
     /// The script path as written in the file; may start with "~".
     public var run: String
     /// Passed to the script, each one as it is: no shell sees them.
     public var arguments: [String]
-    public var schedule: Schedule
+    public var startTriggers: [StartTrigger]
+    public var schedule: Schedule {
+        get {
+            if startTriggers.isEmpty { return .manual }
+            if startTriggers.count == 1, let clock = startTriggers.first?.clockSchedule { return clock }
+            return .triggers(startTriggers)
+        }
+        set { startTriggers = newValue.startTriggers }
+    }
     public var enabled: Bool
 
-    public init(id: String, name: String, run: String, arguments: [String] = [], schedule: Schedule, enabled: Bool = true) {
+    public init(id: String, name: String, description: String = "", run: String, arguments: [String] = [],
+                startTriggers: [StartTrigger], enabled: Bool = true) {
+        self.init(id: id, name: name, description: description, run: run, arguments: arguments,
+                  schedule: .triggers(startTriggers), enabled: enabled)
+    }
+
+    public init(id: String, name: String, description: String = "", run: String, arguments: [String] = [], schedule: Schedule, enabled: Bool = true) {
         self.id = id
         self.name = name
+        self.description = description
         self.run = run
         self.arguments = arguments
-        self.schedule = schedule
+        self.startTriggers = schedule.startTriggers
         self.enabled = enabled
     }
 
@@ -107,10 +157,10 @@ public struct Job: Equatable, Sendable, Identifiable {
     public var scriptURL: URL? { Job.expand(run) }
 
     /// True when the job has a schedule and a script path and is switched on, so the scheduler should time it.
-    public var isSchedulable: Bool { enabled && scriptURL != nil && schedule != .manual }
+    public var isSchedulable: Bool { enabled && scriptURL != nil && startTriggers.contains { $0.source == nil } }
 
     /// True when the job has no schedule of its own.
-    public var isManual: Bool { schedule == .manual }
+    public var isManual: Bool { startTriggers.isEmpty }
 
     /// The group this job is in, if any.
     public var groupID: String? { Job.groupID(of: id) }

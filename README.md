@@ -12,8 +12,8 @@ A Mac app that runs your scripts on a schedule and shows you what they did.
 Scheduler is for the small jobs you would otherwise hand to cron or launchd: renew the
 certificates on Monday morning, check the disk every 15 minutes, publish the site when you say so.
 
-- **A job is a script and a schedule**: a time of day (every day or on chosen days), every so many
-  minutes or hours, or no schedule at all for jobs you start yourself.
+- **A job is a script with start triggers.** Start it at chosen times, at regular intervals,
+  after another job succeeds, or only by hand. Any one trigger can start it.
 - **You see every run**: when it started, what started it, how long it took, whether it worked, and
   its output, live while it runs. The last 50 runs of each job are kept.
 - **Groups** hold jobs that belong together and can run them all, one after another or at once.
@@ -54,8 +54,8 @@ You can also [build it yourself](#building-from-source).
 ## Your first job
 
 1. Open Scheduler and press ⌘N. A new job opens on its Configuration tab.
-2. Give it a name, choose the script to run, and pick a schedule: "Manual", "Every" so many
-   minutes, or "At" a time of day with the days to repeat on.
+2. Give it a name, choose the script to run, and choose **Add trigger** under
+   **Start triggers**. Remove all triggers for Manual.
 3. Press ⌘R to run it now. The Runs tab lists the run, and its output appears as it is printed.
 
 That is all there is to set up. Every change is saved to the job's file at once.
@@ -71,6 +71,9 @@ not given out again after its job is deleted.
 
 ```yaml
 name: Renew certificates
+description: |-
+  Refresh the certificates.
+  Check the expiry dates afterwards.
 run: ~/scripts/renew-certs.sh
 args: [--all, "Jane Doe"]   # optional
 at: "09:30"        # or  every: 15m; leave both out for a job you start by hand
@@ -81,6 +84,7 @@ enabled: false     # optional, default true
 | Key | Meaning |
 |---|---|
 | `name` | What the job is called in the app. |
+| `description` | Optional plain text, including multiple lines. Edit it in Configuration or on the group page. The information button beside the title shows the full text. |
 | `run` | The script to run. `~` is your home folder. |
 | `args` | Arguments for the script, as a list. Each one is passed as it is written: no shell splits or expands it. In the app they are typed on one line, with quotes around an argument that has spaces. |
 | `at` | A time of day, 24-hour and in quotes. Runs every day unless `days` is given. |
@@ -88,8 +92,39 @@ enabled: false     # optional, default true
 | `every` | Minutes or hours between runs: `15m`, `2h`. Runs are aligned to the clock, so `every: 15m` runs at :00, :15, :30 and :45. |
 | `enabled` | `false` pauses the job's schedule. You can still run it by hand. |
 
-A job with neither `at` nor `every` is manual: it runs only when you start it, by itself or as part
-of its group.
+### Start triggers
+
+Use **Duration** for a clock-aligned interval, **Schedule** for a time and days, or **After success**
+to choose another job, including one in a different group. Click a trigger to edit it or use its
+menu to remove it. Add as many distinct triggers as you need. No triggers means **Manual**.
+The Enabled switch pauses all automatic starts together. Run Now and Run all still work.
+
+For multiple triggers or a link to another job, use a list in place of the top-level `at`,
+`days` and `every` keys. Existing files work unchanged.
+
+```yaml
+name: Publish site
+run: ~/scripts/publish.sh
+start_triggers:
+  - at: "09:00"
+    days: [mon, fri]
+  - every: 2h
+  - after_success: website-release/build-site
+  - after_success: SCH-12
+```
+
+Each source ID refers to a job by filename or by `group-id/job-id`. Each successful run starts
+the linked job independently, including when started by hand or by an agent. Failed or stopped
+runs do nothing. You can chain jobs, but links cannot form a loop. A group run also triggers
+jobs outside that run. Its members do not get an extra turn through the chain.
+
+Clock triggers due together produce one run. A busy job skips new starts without queuing them.
+Scheduler never replays old successes. On wake, missed times of day produce at most one run
+per job and intervals resume on their usual grid.
+
+Moving jobs in Scheduler updates links. Deleting a job or group in Scheduler removes its links
+from surviving jobs and keeps their other triggers. If a source disappears on disk, Configuration
+flags the link until that ID returns. Other valid triggers keep working.
 
 Editing in the window and editing the file are the same thing. A change in the window is written to
 the file at once, and a file saved in another editor is picked up straight away. If a file cannot be
@@ -117,7 +152,7 @@ jobs:
     run: ~/scripts/check-links.sh
   - name: Publish
     run: ~/scripts/publish-site.sh
-    at: "18:00"      # a job in a group may still have a schedule of its own
+    at: "18:00"      # a job in a group may still have its own triggers
 ```
 
 A group's page has one button with two ways to run everything in it:
@@ -130,10 +165,12 @@ A group's page has one button with two ways to run everything in it:
 
 Stop ends the run, and every job it started. A group has one run at a time.
 
+Groups and their individual jobs each accept an optional `description` alongside `name`.
+
 More about groups:
 
 - Each job in a group takes the same keys as a job on its own, and one with a schedule still runs on
-  it. `enabled: false` pauses only that schedule: a run of the group still starts the job.
+  it. `enabled: false` pauses its automatic triggers: a run of the group still starts the job.
 - Drag a job, in the sidebar or by its grip on the group's page, to change the order.
 - Right-click a job for "Move to group" and "Remove from group". Its run history goes with it.
 - A job the app adds to a group is written with an `id:` line (`id: SCH-7`). A job written by hand
@@ -167,6 +204,11 @@ More about groups:
 - **The sidebar** has two lists: Groups, with every job in its place, and Activity, with what is
   running and what ran most recently. Drag its edge to make it wider or narrower, up to 40% of the
   window; double-click the edge to put it back.
+- **Filter jobs** from the bottom of the sidebar or press ⇧⌘F. Click Filter again to hide the
+  controls and keep the results. The blue badge counts active filters. Search names, descriptions, script paths and group details, then narrow
+  results by status. Groups and Activity share the filter until you clear it or quit. Escape in
+  the field clears both filters. Reorder jobs on the full group page or clear the sidebar filters.
+  Run all always includes the entire group.
 - **Each job** has four tabs: Runs (the history, with the output of the run you pick), Output (the
   latest run, full size), Script and Configuration.
 - **The script editor** saves with ⌘S. Runs always use the saved file, never unsaved edits. If
@@ -178,6 +220,23 @@ More about groups:
   open the window, or quit. The icon can be hidden in Settings.
 
 <br clear="right">
+
+## Reading output
+
+Runs and Output render ANSI colours (including 256-colour and RGB), bold, dim, italic, underline,
+strikethrough and inverse text. Progress updates can overwrite the current line using carriage
+returns, backspaces and erase-line sequences. Scheduler captures output through a pipe. If a tool
+only prints colours in a terminal, use its colour option, such as `--color=always`.
+
+Markdown pipe tables with a header and a matching separator row (`| --- | ---: |`) appear as
+aligned boxes. Scroll sideways to see wide tables. Other Markdown stays literal.
+
+Follow output keeps the latest line visible when you open a running job in Runs or Output. Scroll up to pause it.
+
+In Output, press ⌘F to search the displayed run, ⌘G or ⇧⌘G to move between matches and Escape
+to close Find. Searching pauses Follow output. Turn it back on to jump to the latest line.
+The Copy button removes terminal controls and preserves Markdown source. Select text and press
+⌘C to copy the displayed table instead. Saved logs and agent output retain the original text.
 
 ## Agents (MCP)
 
@@ -244,7 +303,13 @@ from an environment variable.
 |---|---|
 | See | `list_jobs` (groups and jobs with schedule, status, last and next run), `get_job`, `list_runs`, `get_output` (the latest run's or a given run's; the end of it when it is long), `get_script` |
 | Run | `run_job` and `run_group` (in order or together), each of which can wait for the end and answer with the result; `stop_job`, `stop_group` |
-| Change | `create_job`, `update_job` (name, script, schedule, enabled), `delete_job`, `move_job` (into a group, out of one, or to a place in it), `create_group`, `rename_group`, `delete_group`, `write_script` |
+| Change | `create_job`, `update_job` (name, description, script, schedule, enabled), `delete_job`, `move_job` (into a group, out of one, or to a place in it), `create_group`, `update_group` (name, description), `rename_group`, `delete_group`, `write_script` |
+
+For `create_job` and `update_job`, pass `start_triggers` as a list such as
+`[{"every_minutes":15},{"at":"09:00","days":["mon"]},{"after_success":"SCH-1"}]`.
+This replaces the whole list. Pass `[]` for Manual or omit scheduling fields to keep the
+current list on update. Legacy single-schedule arguments still work and replace all triggers.
+Run results include the firing trigger and, for linked starts, the source name and run ID.
 
 The same rules apply as in the window: a running job cannot be moved, deleting moves the file to the
 Trash, and so on. A run an agent starts is listed with "Agent" as its trigger, and a group's page

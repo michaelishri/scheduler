@@ -32,12 +32,15 @@ struct JobDetail: View {
                     if let group = entry.groupID.flatMap({ model.engine.jobs.group($0) }) {
                         GroupCrumb(group: group, jobID: entry.id)
                     }
-                    Text(entry.job.name)
-                        .font(.system(size: 20, weight: .bold))
-                        .tracking(-0.2)
-                        .lineLimit(1)
-                        .frame(height: 28)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text(entry.job.name)
+                            .font(.system(size: 20, weight: .bold))
+                            .tracking(-0.2)
+                            .lineLimit(1)
+                            .frame(height: 28)
+                            .accessibilityAddTraits(.isHeader)
+                        DescriptionInfo(text: entry.job.description)
+                    }
                     Text(entry.job.scriptURL.map { Job.abbreviate($0) } ?? "No script chosen")
                         .font(Theme.mono())
                         .foregroundStyle(Theme.secondary)
@@ -153,7 +156,8 @@ struct ScheduleLine: View {
     let entry: JobEntry
 
     var body: some View {
-        Text(ScheduleText.summary(entry.job.schedule))
+        Text(model.engine.jobs.summary(entry.job))
+            .help(model.engine.jobs.details(entry.job))
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
         Spacer(minLength: 8)
@@ -168,7 +172,9 @@ struct ScheduleLine: View {
         if entry.job.isManual { return "Runs only when started" }
         if !entry.job.enabled { return "Next run paused" }
         if entry.job.run.isEmpty { return "Waiting for a script" }
-        guard let next = model.engine.scheduler.nextRuns[entry.id] else { return "Not scheduled" }
+        guard let next = model.engine.scheduler.nextRuns[entry.id] else {
+            return entry.job.startTriggers.contains { $0.source != nil } ? "Waiting for success" : "Not scheduled"
+        }
         return "Next run \(ScheduleText.next(next, now: now, calendar: .current))"
     }
 }
@@ -180,7 +186,7 @@ struct FileErrorBanner: View {
     private var detail: String {
         let problem = entry.error?.description ?? ""
         if entry.hasValidSettings {
-            return "\(problem) Scheduler is still using the last valid settings: \(ScheduleText.summary(entry.job.schedule))."
+            return "\(problem) Scheduler is still using the last valid settings: \(model.engine.jobs.summary(entry.job))."
         }
         return "\(problem) This job cannot run until the file is fixed."
     }

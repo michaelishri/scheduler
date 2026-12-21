@@ -36,7 +36,7 @@ struct MainWindow: View {
             } else if let entry = model.selectedEntry {
                 JobDetail(entry: entry)
             } else if let group = model.selectedGroup {
-                GroupDetail(group: group)
+                GroupDetail(group: group).id(group.id)
             } else {
                 Text("Pick a job or a group in the sidebar.")
                     .foregroundStyle(Theme.secondary)
@@ -99,18 +99,23 @@ struct MainWindow: View {
         }
     }
 
+    private func affected(_ ids: Set<String>) -> String {
+        let names = model.engine.jobs.dependents(of: ids).map(\.name)
+        return names.isEmpty ? "" : " This also removes linked start triggers from \(names.joined(separator: ", "))."
+    }
+
     private func deleteMessage(_ entry: JobEntry) -> String {
         let unsaved = model.document(for: entry)?.isDirty == true ? " Unsaved edits to the script will be lost." : ""
         if entry.groupID != nil {
-            return "This takes the job out of \(entry.fileName) and removes its run history. The script itself is not touched." + unsaved
+            return "This takes the job out of \(entry.fileName) and removes its run history. The script itself is not touched." + unsaved + affected([entry.id])
         }
-        return "This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched." + unsaved
+        return "This moves \(entry.fileName) to the Trash and removes the job’s run history. The script itself is not touched." + unsaved + affected([entry.id])
     }
 
     private func deleteMessage(_ group: GroupEntry) -> String {
         let count = group.jobIDs.count
         let jobs = count == 0 ? "" : count == 1 ? " and removes the run history of its job" : " and removes the run history of its \(count) jobs"
-        return "This moves \(group.fileName) to the Trash\(jobs). The scripts themselves are not touched."
+        return "This moves \(group.fileName) to the Trash\(jobs). The scripts themselves are not touched." + affected(Set(group.jobIDs))
     }
 }
 

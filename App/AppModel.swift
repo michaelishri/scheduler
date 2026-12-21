@@ -64,6 +64,43 @@ final class AppModel {
     /// The job or group in the main pane.
     var shown: Shown?
     var sidebar: SidebarMode = .groups
+    var query = "" { didSet { filteredCollapsed.removeAll() } }
+    var statusFilter: JobStatus? { didSet { filteredCollapsed.removeAll() } }
+    private var filteredCollapsed = Set<String>()
+    var filterExpanded = false
+    var filterFocusRequest = 0
+    var activeFilterCount: Int {
+        (statusFilter == nil ? 0 : 1) + (query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1)
+    }
+    var filtering: Bool { activeFilterCount > 0 }
+
+    func showFilters() {
+        filterExpanded = true
+        filterFocusRequest += 1
+    }
+
+    func clearFilters() {
+        filterExpanded = false
+        query = ""
+        statusFilter = nil
+    }
+
+    func matches(_ entry: JobEntry) -> Bool {
+        if let statusFilter, engine.status(of: entry.id) != statusFilter { return false }
+        return !filtering || entry.job.matches(query, group: entry.groupID.flatMap(engine.jobs.group))
+    }
+
+    func members(_ group: GroupEntry) -> [JobEntry] {
+        engine.jobs.entries(in: group.id).filter { matches($0) }
+    }
+
+    var visibleGroups: [GroupEntry] {
+        engine.jobs.groups.filter { group in
+            !filtering || !members(group).isEmpty ||
+                (group.jobIDs.isEmpty && (statusFilter == nil || (statusFilter == .fileError && group.error != nil))
+                 && group.matches(query))
+        }
+    }
     var tab: DetailTab = .runs
     /// Keep the newest output in view while a run is live.
     var follow = true
@@ -174,13 +211,15 @@ final class AppModel {
         selectedGroup ?? selectedEntry?.groupID.flatMap { engine.jobs.group($0) }
     }
 
-    func isExpanded(_ groupID: String) -> Bool { !settings.collapsedGroups.contains(groupID) }
+    func isExpanded(_ groupID: String) -> Bool { !(filtering ? filteredCollapsed : settings.collapsedGroups).contains(groupID) }
 
     private func expand(_ groupID: String) {
+        if filtering { filteredCollapsed.remove(groupID); return }
         if settings.collapsedGroups.contains(groupID) { settings.collapsedGroups.remove(groupID) }
     }
 
     func toggleExpanded(_ groupID: String) {
+        if filtering { filteredCollapsed.formSymmetricDifference([groupID]); return }
         if settings.collapsedGroups.contains(groupID) {
             settings.collapsedGroups.remove(groupID)
         } else {
@@ -235,6 +274,7 @@ final class AppModel {
     func newJob(in groupID: String? = nil) {
         do {
             let job = try engine.jobs.create(in: groupID)
+            clearFilters()
             selection = job.id
             tab = .configuration
         } catch {
@@ -392,6 +432,7 @@ final class AppModel {
             switch prompt.purpose {
             case .newGroup(let moving):
                 let group = try engine.jobs.createGroup(name: name)
+                clearFilters()
                 if let moving {
                     move(moving, toGroup: group.id)
                 } else {

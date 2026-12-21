@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// What a job is doing, as the sidebar and menu bar show it.
-public enum JobStatus: Equatable, Sendable {
+public enum JobStatus: Hashable, Sendable {
     case running, fileError, paused, new, succeeded, failed, stopped
 }
 
@@ -120,11 +120,11 @@ public final class Engine {
             self.scheduler.setJobs(self.jobs.jobs)
             if !self.moving { self.onJobsChanged?() }
         }
-        scheduler.onFire = { [weak self] id, _ in
-            self?.runScheduled(id)
+        scheduler.onDue = { [weak self] id, trigger in
+            self?.runScheduled(id, trigger)
         }
-        runner.onFinish = { [weak self] id in
-            self?.jobFinished(id)
+        runner.onFinish = { [weak self] id, run in
+            self?.finished(id, run)
         }
     }
 
@@ -136,10 +136,10 @@ public final class Engine {
         if watching { jobs.startWatching() }
     }
 
-    private func runScheduled(_ id: String) {
+    private func runScheduled(_ id: String, _ cause: StartTrigger) {
         // A job never overlaps itself: if the last run is still going, this one is skipped.
         guard let entry = jobs.entry(id), entry.hasValidSettings, !runner.isRunning(id) else { return }
-        runner.start(entry.job, trigger: .schedule)
+        runner.start(entry.job, trigger: .schedule, cause: cause)
     }
 
     /// Starts a job now. Returns the run, or nil when the job is already running or cannot be used.
@@ -243,6 +243,29 @@ public final class Engine {
             run.index += 1
         }
         groupRuns[groupID] = nil
+    }
+
+    // Carry the originating group's membership through indirect starts too.
+    @ObservationIgnored private var exclusions: [String: Set<String>] = [:]
+
+    private func finished(_ id: String, _ runID: String) {
+        var excluded = exclusions.removeValue(forKey: runID) ?? []
+        if let group = Job.groupID(of: id), let run = groupRuns[group], run.runIDs[id] == runID {
+            excluded.formUnion(run.jobIDs)
+        }
+        let record = runs.run(runID, job: id)
+        jobFinished(id)
+        guard record?.status == .succeeded, let source = jobs.entry(id), source.hasValidSettings else { return }
+        let cause = StartTrigger.afterSuccess(jobID: id)
+        for target in jobs.jobs where target.enabled && target.scriptURL != nil && target.startTriggers.contains(cause) {
+            guard !excluded.contains(target.id), !runner.isRunning(target.id),
+                  jobs.problem(source: id, target: target.id) == nil else { continue }
+            if let started = runner.start(target, trigger: .afterSuccess, cause: cause,
+                                          sourceName: source.job.name, sourceRunID: runID),
+               started.status == .running, !excluded.isEmpty {
+                exclusions[started.id] = excluded
+            }
+        }
     }
 
     private func jobFinished(_ jobID: String) {

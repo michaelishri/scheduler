@@ -50,7 +50,8 @@ extension RunStatus {
 extension RunRecord {
     var triggerText: String {
         switch trigger {
-        case .schedule: "Schedule"
+        case .schedule: startTrigger?.clockSchedule.map(ScheduleText.summary) ?? "Schedule"
+        case .afterSuccess: "After \(sourceName ?? startTrigger?.source ?? "success")"
         case .manual: "Manual"
         case .group: "Group run"
         case .agent: "Agent"

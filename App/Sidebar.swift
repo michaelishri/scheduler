@@ -24,12 +24,123 @@ struct Sidebar: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
 
-            if model.settings.mcpEnabled {
-                MCPFooter()
-            }
+            SidebarFooter()
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.sidebar)
+    }
+}
+
+private struct SidebarFooter: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var focused: Bool
+    private let statuses: [JobStatus] = [.running, .failed, .succeeded, .stopped, .paused, .new, .fileError]
+
+    var body: some View {
+        let count = model.engine.jobs.entries.count
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.cardBorder).frame(height: 1)
+            if model.filterExpanded {
+                controls
+                    .padding(.top, 10)
+                    .onAppear { focused = true }
+                    .onChange(of: model.filterFocusRequest) { focused = true }
+            }
+            HStack(spacing: 6) {
+                if model.settings.mcpEnabled {
+                    MCPFooter()
+                } else {
+                    Text(count == 1 ? "1 job" : "\(count) jobs")
+                        .foregroundStyle(Theme.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    if model.filterExpanded { model.filterExpanded = false }
+                    else { model.showFilters() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: model.filterExpanded ? "chevron.down" : "magnifyingglass")
+                        Text("Filter")
+                        if model.filtering {
+                            Text("\(model.activeFilterCount)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 16, height: 16)
+                                .background(Theme.accent, in: Circle())
+                        }
+                    }
+                    .foregroundStyle(model.filtering || model.filterExpanded ? Theme.accentText : Theme.secondary)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(model.filterExpanded ? "Hide filters without clearing them" : "Filter jobs (⇧⌘F)")
+                .accessibilityLabel(model.filterExpanded ? "Hide job filters" : "Show job filters")
+                .accessibilityValue("\(model.activeFilterCount) active")
+            }
+            .font(Theme.caption)
+        }
+        .padding(.horizontal, 12)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func title(_ status: JobStatus) -> String {
+        switch status {
+        case .new: "Not run yet"
+        case .succeeded: "Succeeded"
+        default: status.badge
+        }
+    }
+
+    private var controls: some View {
+        @Bindable var model = model
+        let count = model.engine.jobs.entries.count { model.matches($0) }
+        return VStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.secondary)
+                TextField("Filter jobs…", text: $model.query)
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onExitCommand { model.clearFilters() }
+                if !model.query.isEmpty {
+                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel("Clear search")
+                }
+            }
+            .padding(6)
+            .background(Theme.track, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? Theme.accent : Color.clear))
+            HStack(spacing: 4) {
+                Menu {
+                    Picker("Status", selection: $model.statusFilter) {
+                        Text("All jobs").tag(nil as JobStatus?)
+                        ForEach(statuses, id: \.self) { status in
+                            Text(title(status)).tag(Optional(status))
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Text(model.statusFilter.map(title) ?? "All jobs")
+                        .foregroundStyle(model.statusFilter == nil ? Theme.secondary : Theme.accentText)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("Filter by status")
+                Spacer(minLength: 0)
+                Text(count == 1 ? "1 match" : "\(count) matches")
+                    .lineLimit(1).foregroundStyle(Theme.secondary)
+            }
+            .font(Theme.caption)
+        }
+    }
+}
+
+private struct NoMatches: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        VStack {
+            Text("No matching jobs").foregroundStyle(Theme.secondary)
+            Button("Clear filters") { model.clearFilters() }.buttonStyle(.link)
+        }.frame(maxWidth: .infinity).padding(.top, 14)
     }
 }
 
@@ -56,29 +167,28 @@ struct MCPFooter: View {
 
     var body: some View {
         let look = look
-        VStack(spacing: 0) {
-            Rectangle().fill(Theme.cardBorder).frame(height: 1)
-            Button {
-                model.settingsTab = .mcp
-                openSettings()
-            } label: {
-                HStack(spacing: 7) {
-                    Circle().fill(look.color).frame(width: 7, height: 7)
-                    Text(look.text)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+        Button {
+            model.settingsTab = .mcp
+            openSettings()
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(look.color).frame(width: 7, height: 7)
+                ViewThatFits(in: .horizontal) {
+                    Text(look.text).fixedSize()
+                    Text(look.text.components(separatedBy: " · ").first ?? "MCP").fixedSize()
+                    Text("MCP")
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 30)
-                .contentShape(Rectangle())
+                .font(Theme.caption)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .help(look.help)
-            .accessibilityLabel("\(look.text). \(look.help)")
-            .accessibilityHint("Opens the MCP settings")
+            .frame(height: 30)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help("\(look.text). \(look.help)")
+        .accessibilityLabel("\(look.text). \(look.help)")
+        .accessibilityHint("Opens the MCP settings")
     }
 }
 
@@ -180,8 +290,9 @@ struct GroupTree: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(store.groups) { group in
-                        let members = store.entries(in: group.id)
+                    if model.filtering && model.visibleGroups.isEmpty && !store.looseEntries.contains(where: { model.matches($0) }) { NoMatches() }
+                    ForEach(model.visibleGroups) { group in
+                        let members = model.members(group)
                         let open = model.isExpanded(group.id)
                         GroupRow(
                             group: group, expanded: open, selected: model.groupSelection == group.id,
@@ -192,10 +303,18 @@ struct GroupTree: View {
                         )
                         .contextMenu { GroupMenuItems(model: model, group: group) }
                         if open, !members.isEmpty {
-                            GroupMembers(groupID: group.id, entries: members)
+                            if model.filtering {
+                                ForEach(members) { entry in
+                                    JobRow(entry: entry, status: model.engine.status(of: entry.id),
+                                           selected: model.selection == entry.id, indent: 28) { model.selection = entry.id }
+                                        .contextMenu { JobMenuItems(model: model, entry: entry) }
+                                }
+                            } else {
+                                GroupMembers(groupID: group.id, entries: members)
+                            }
                         }
                     }
-                    ForEach(store.looseEntries) { entry in
+                    ForEach(store.looseEntries.filter { model.matches($0) }) { entry in
                         JobRow(
                             entry: entry, status: model.engine.status(of: entry.id),
                             selected: entry.id == model.selection
@@ -227,16 +346,19 @@ struct GroupTree: View {
     private var visible: [Shown] {
         let store = model.engine.jobs
         var rows: [Shown] = []
-        for group in store.groups {
+        for group in model.visibleGroups {
             rows.append(.group(group.id))
-            if model.isExpanded(group.id) { rows += store.entries(in: group.id).map { .job($0.id) } }
+            if model.isExpanded(group.id) { rows += model.members(group).map { .job($0.id) } }
         }
-        return rows + store.looseEntries.map { .job($0.id) }
+        return rows + store.looseEntries.filter { model.matches($0) }.map { .job($0.id) }
     }
 
     private func move(_ direction: MoveCommandDirection) {
         let rows = visible
-        guard let shown = model.shown, let index = rows.firstIndex(of: shown) else { return }
+        guard let shown = model.shown, let index = rows.firstIndex(of: shown) else {
+            if direction == .down { model.shown = rows.first ?? model.shown }
+            return
+        }
         switch direction {
         case .up where index > 0: show(rows[index - 1])
         case .down where index < rows.count - 1: show(rows[index + 1])
@@ -410,7 +532,7 @@ struct GroupMembers: View {
                             // Centred in the space between two rows.
                             .offset(y: gap - 1 - DropLine.height / 2)
                     }
-                    JobRowFace(entry: entries[drag.from], status: model.engine.status(of: entries[drag.from].id))
+                    JobRowFace(store: model.engine.jobs, entry: entries[drag.from], status: model.engine.status(of: entries[drag.from].id))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 7)
                         .background(
@@ -467,6 +589,7 @@ enum JobRowDetail {
 
 /// The status dot, name, second line and badge of a job row, without the button around them.
 struct JobRowFace: View {
+    let store: JobStore
     let entry: JobEntry
     let status: JobStatus
     var detail: JobRowDetail = .schedule
@@ -481,7 +604,7 @@ struct JobRowFace: View {
     var subtitle: String {
         switch detail {
         case .schedule:
-            return problem ?? ScheduleText.summary(entry.job.schedule)
+            return problem ?? store.summary(entry.job)
         case .activity(let latest, let group):
             let what: String
             if let latest {
@@ -503,6 +626,7 @@ struct JobRowFace: View {
                     .lineLimit(1)
                     .line()
                 secondLine
+                    .help(store.details(entry.job))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
@@ -533,6 +657,7 @@ struct JobRowFace: View {
 }
 
 struct JobRow: View {
+    @Environment(AppModel.self) private var model
     let entry: JobEntry
     let status: JobStatus
     let selected: Bool
@@ -547,7 +672,7 @@ struct JobRow: View {
     static let height: CGFloat = 13 * 1.4 + 12 * 1.4 + 14
 
     var body: some View {
-        let face = JobRowFace(entry: entry, status: status, detail: detail)
+        let face = JobRowFace(store: model.engine.jobs, entry: entry, status: status, detail: detail)
         Button(action: select) {
             face
                 .padding(.leading, indent)
@@ -614,7 +739,7 @@ struct ActivityList: View {
     var body: some View {
         // Looked at again each minute, so a run from just before midnight moves from Today to Earlier.
         TimelineView(.everyMinute) { context in
-            let items = Activity.items(model.engine, now: context.date)
+            let items = Activity.items(model.engine, now: context.date).filter { model.matches($0.entry) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Activity.Bucket.allCases, id: \.self) { bucket in
@@ -636,7 +761,7 @@ struct ActivityList: View {
                             }
                         }
                     }
-                    if items.isEmpty {
+                    if items.isEmpty && model.filtering { NoMatches() } else if items.isEmpty {
                         Text("No jobs yet.")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.secondary)
@@ -650,7 +775,10 @@ struct ActivityList: View {
             .focusable()
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let index = items.firstIndex(where: { $0.entry.id == model.selection }) else { return }
+                guard let index = items.firstIndex(where: { $0.entry.id == model.selection }) else {
+                    if direction == .down, let first = items.first { model.selection = first.id }
+                    return
+                }
                 switch direction {
                 case .up where index > 0: model.selection = items[index - 1].entry.id
                 case .down where index < items.count - 1: model.selection = items[index + 1].entry.id

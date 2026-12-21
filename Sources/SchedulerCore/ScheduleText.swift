@@ -18,6 +18,13 @@ public enum ScheduleText {
             return "Every \(minutes) min"
         case .at(let time, let days):
             return "\(self.days(days)) at \(time.string)"
+        case .triggers(let items):
+            if items.isEmpty { return "Manual" }
+            if items.count == 1, let only = items.first {
+                if let id = only.source { return "After \(id) succeeds" }
+                if let clock = only.clockSchedule { return summary(clock) }
+            }
+            return "\(items.count) start triggers"
         case .manual:
             return "Manual"
         }

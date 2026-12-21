@@ -57,6 +57,17 @@ struct SchedulerCommands: Commands {
             Button("Revert Script") { model.currentDocument?.revert() }
                 .disabled(model.tab != .script || model.currentDocument?.canRevert != true)
         }
+        CommandGroup(after: .pasteboard) {
+            Button("Filter Jobs…") { model.showFilters() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(model.namePrompt != nil || model.deleteCandidate != nil || model.deleteGroupCandidate != nil || model.alertMessage != nil)
+            if model.tab == .output, let entry = model.selectedEntry, model.shownRun(of: entry.id) != nil,
+               model.namePrompt == nil, model.deleteCandidate == nil, model.deleteGroupCandidate == nil, model.alertMessage == nil {
+                Button("Find…") { LogView.find(.showFindInterface) }.keyboardShortcut("f")
+                Button("Find Next") { LogView.find(.nextMatch) }.keyboardShortcut("g")
+                Button("Find Previous") { LogView.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])
+            }
+        }
         CommandMenu("Job") {
             let entry = model.selectedEntry
             let running = entry.map { model.engine.isRunning($0.id) } ?? false

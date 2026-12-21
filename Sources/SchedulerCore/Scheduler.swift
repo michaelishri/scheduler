@@ -54,48 +54,52 @@ public final class Scheduler {
         self.calendar = calendar
     }
 
-    /// Replaces the set of jobs. A job whose schedule did not change keeps its due time.
+    @ObservationIgnored private var deadlines: [String: [StartTrigger: Date]] = [:]
+    @ObservationIgnored public var onDue: ((String, StartTrigger) -> Void)?
+
     public func setJobs(_ list: [Job]) {
         let now = clock.now
-        var nextJobs: [String: Job] = [:]
-        var next: [String: Date] = [:]
+        var next: [String: [StartTrigger: Date]] = [:]
+        jobs = [:]
         for job in list where job.isSchedulable {
-            nextJobs[job.id] = job
-            if let old = jobs[job.id], old.schedule == job.schedule, let kept = nextRuns[job.id] {
-                next[job.id] = kept
-            } else {
-                next[job.id] = job.schedule.nextRun(after: now, calendar: calendar)
+            jobs[job.id] = job
+            for trigger in job.startTriggers where trigger.source == nil {
+                next[job.id, default: [:]][trigger] = deadlines[job.id]?[trigger]
+                    ?? trigger.clockSchedule?.nextRun(after: now, calendar: calendar)
             }
         }
-        jobs = nextJobs
-        nextRuns = next
+        deadlines = next
+        refresh()
+    }
+
+    private func refresh() {
+        nextRuns = deadlines.compactMapValues { $0.values.min() }
         arm()
     }
 
-    /// Fires every job that is due. Called by the timer, and again when the Mac wakes.
+    /// Advance every due trigger, firing at most once per job per wake.
     public func tick() {
         let now = clock.now
         for (id, due) in nextRuns.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }) where due <= now {
             guard let job = jobs[id] else { continue }
-            nextRuns[id] = job.schedule.nextRun(after: now, calendar: calendar)
-            let missed = now.timeIntervalSince(due) > lateTolerance
-            if missed, case .every = job.schedule {
-                // An interval job that slept through its time just picks up the grid again.
-                continue
+            var first: (StartTrigger, Date)?
+            for trigger in job.startTriggers {
+                guard let date = deadlines[id]?[trigger], date <= now else { continue }
+                deadlines[id]?[trigger] = trigger.clockSchedule?.nextRun(after: now, calendar: calendar)
+                if case .every = trigger, now.timeIntervalSince(date) > lateTolerance { continue }
+                if date < (first?.1 ?? .distantFuture) { first = (trigger, date) }
             }
-            // On time, or an "at a time" job that was missed: run it once now.
-            onFire?(id, due)
+            if let (trigger, date) = first {
+                onDue?(id, trigger)
+                onFire?(id, date)
+            }
         }
-        arm()
+        refresh()
     }
 
-    /// Works every due time out again after the clock or time zone was changed. Fires nothing.
     public func clockChanged() {
-        let now = clock.now
-        for (id, job) in jobs {
-            nextRuns[id] = job.schedule.nextRun(after: now, calendar: calendar)
-        }
-        arm()
+        deadlines.removeAll()
+        setJobs(Array(jobs.values))
     }
 
     public func stop() {

@@ -4,6 +4,8 @@ extension Schedule {
     /// The first time this schedule fires strictly after `date`.
     public func nextRun(after date: Date, calendar: Calendar) -> Date? {
         switch self {
+        case .triggers(let list):
+            return list.compactMap { $0.clockSchedule?.nextRun(after: date, calendar: calendar) }.min()
         case .manual:
             return nil
 

@@ -23,12 +23,14 @@ public struct JobGroup: Equatable, Sendable, Identifiable {
     /// The group file's name without ".yaml".
     public var id: String
     public var name: String
+    public var description: String = ""
     /// The jobs in run order. Each id is "<group id>/<the job's id in the file>".
     public var jobs: [Job]
 
-    public init(id: String, name: String, jobs: [Job] = []) {
+    public init(id: String, name: String, description: String = "", jobs: [Job] = []) {
         self.id = id
         self.name = name
+        self.description = description
         self.jobs = jobs
     }
 }
@@ -63,8 +65,8 @@ public enum JobDocument: Equatable, Sendable {
 /// A job in a group may carry `id: …`, which ties its run history to it. Without one, the id is made
 /// from the name, so the app only writes `id` where the name alone would give a different one.
 public enum JobFile {
-    public static let knownKeys = ["name", "run", "args", "every", "at", "days", "enabled"]
-    static let groupKeys = ["name", "jobs"]
+    public static let knownKeys = ["name", "description", "run", "args", "start_triggers", "every", "at", "days", "enabled"]
+    static let groupKeys = ["name", "description", "jobs"]
     static let groupJobKeys = ["id"] + knownKeys
 
     // MARK: Reading
@@ -153,6 +155,38 @@ public enum JobFile {
             throw JobFileError(line: line, message: "Missing “run”: the script to run.")
         }
 
+        let schedule = try triggers(fields)
+
+        var enabled = true
+        if let raw = try fields.value("enabled") {
+            switch raw.lowercased() {
+            case "true", "yes", "on": enabled = true
+            case "false", "no", "off": enabled = false
+            default:
+                throw JobFileError(line: keyLines["enabled"], message: "“enabled” should be true or false.")
+            }
+        }
+
+        let arguments = try self.arguments(from: values["args"], line: keyLines["args"])
+
+        var ownID: String?
+        if let raw = try fields.value("id") {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            guard trimmed.wholeMatch(of: /[A-Za-z0-9_][A-Za-z0-9._-]*/) != nil else {
+                throw JobFileError(line: keyLines["id"], message: "“id” should be a short word such as dump-databases: letters, digits, “-”, “_” and “.” only.")
+            }
+            ownID = trimmed
+        }
+
+        let job = Job(
+            id: id, name: name, description: try fields.value("description") ?? "", run: run.trimmingCharacters(in: .whitespaces), arguments: arguments,
+            schedule: schedule, enabled: enabled
+        )
+        return (job, ownID)
+    }
+
+    private static func clock(_ fields: Fields) throws -> Schedule {
+        let values = fields.values, keyLines = fields.lines
         let schedule: Schedule
         switch (try fields.value("every"), try fields.value("at")) {
         case (.some, .some):
@@ -182,32 +216,37 @@ public enum JobFile {
             schedule = .at(time, days: try days(from: values["days"], line: keyLines["days"]))
         }
 
-        var enabled = true
-        if let raw = try fields.value("enabled") {
-            switch raw.lowercased() {
-            case "true", "yes", "on": enabled = true
-            case "false", "no", "off": enabled = false
-            default:
-                throw JobFileError(line: keyLines["enabled"], message: "“enabled” should be true or false.")
-            }
+        return schedule
+    }
+
+    private static func triggers(_ fields: Fields) throws -> Schedule {
+        guard let list = fields.values["start_triggers"] else { return try clock(fields) }
+        let line = fields.lines["start_triggers"]
+        if ["at", "every", "days"].contains(where: { fields.values[$0] != nil }) {
+            throw JobFileError(line: line, message: "Move at, days and every inside start_triggers.")
         }
-
-        let arguments = try self.arguments(from: values["args"], line: keyLines["args"])
-
-        var ownID: String?
-        if let raw = try fields.value("id") {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard trimmed.wholeMatch(of: /[A-Za-z0-9_][A-Za-z0-9._-]*/) != nil else {
-                throw JobFileError(line: keyLines["id"], message: "“id” should be a short word such as dump-databases: letters, digits, “-”, “_” and “.” only.")
-            }
-            ownID = trimmed
+        guard case .sequence(let items) = list else {
+            throw JobFileError(line: line, message: "start_triggers must be a list.")
         }
-
-        let job = Job(
-            id: id, name: name, run: run.trimmingCharacters(in: .whitespaces), arguments: arguments,
-            schedule: schedule, enabled: enabled
-        )
-        return (job, ownID)
+        var result: [StartTrigger] = []
+        for item in items {
+            let problem = JobFileError(line: item.mark?.line ?? line, message: "Choose one of every, at or after_success.")
+            guard case .mapping(let mapping) = item else { throw problem }
+            let row = try Fields(mapping, keys: ["every", "at", "days", "after_success"])
+            let trigger: StartTrigger
+            if let id = try row.value("after_success") {
+                guard row.values.count == 1, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw problem }
+                trigger = .afterSuccess(jobID: id)
+            } else {
+                guard let value = try clock(row).startTriggers.first else { throw problem }
+                trigger = value
+            }
+            guard !result.contains(trigger.normalized) else {
+                throw JobFileError(line: item.mark?.line, message: "Duplicate start trigger.")
+            }
+            result.append(trigger.normalized)
+        }
+        return .triggers(result)
     }
 
     private static func group(from mapping: Node.Mapping, id: String) throws -> JobGroup {
@@ -248,7 +287,7 @@ public enum JobFile {
             job.id = Job.id(group: id, local: local)
             jobs.append(job)
         }
-        return JobGroup(id: id, name: name, jobs: jobs)
+        return JobGroup(id: id, name: name, description: try fields.value("description") ?? "", jobs: jobs)
     }
 
     /// `base`, or `base-2`, `base-3`… if that is taken. The result is added to `taken`.
@@ -361,6 +400,7 @@ public enum JobFile {
     /// The file text for a group: its name, then its jobs in run order.
     public static func encode(_ group: JobGroup) -> String {
         var lines = ["name: \(scalar(group.name))"]
+        lines += descriptionLines(group.description)
         guard !group.jobs.isEmpty else {
             return (lines + ["jobs: []"]).joined(separator: "\n") + "\n"
         }
@@ -391,23 +431,43 @@ public enum JobFile {
         }
     }
 
+    private static func descriptionLines(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        guard text.contains("\n"), !text.contains("\r"), !text.contains("\t"),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ["description: \(scalar(text))"]
+        }
+        var parts = text.components(separatedBy: "\n")
+        let trailing = text.hasSuffix("\n")
+        if trailing { parts.removeLast() }
+        let indicator = trailing ? (text.hasSuffix("\n\n") ? "|2+" : "|2") : "|2-"
+        return ["description: " + indicator] + parts.map { "  " + $0 }
+    }
+
     private static func lines(for job: Job, ownID: String?) -> [String] {
         var lines: [String] = []
         if let ownID { lines.append("id: \(scalar(ownID))") }
-        lines += ["name: \(scalar(job.name))", "run: \(scalar(job.run))"]
+        lines += ["name: \(scalar(job.name))"]
+        lines += descriptionLines(job.description)
+        lines.append("run: \(scalar(job.run))")
         if !job.arguments.isEmpty {
             lines.append("args: [\(job.arguments.map(argument).joined(separator: ", "))]")
         }
-        switch job.schedule {
-        case .every(let minutes):
-            lines.append("every: \(max(1, minutes))m")
-        case .at(let time, let days):
-            lines.append("at: \"\(time.string)\"")
-            if !days.isEmpty {
-                lines.append("days: [\(days.sorted().map(\.rawValue).joined(separator: ", "))]")
+        let nested = job.startTriggers.count > 1 || job.startTriggers.first?.source != nil
+        if nested { lines.append("start_triggers:") }
+        for trigger in job.startTriggers {
+            let prefix = nested ? "  - " : ""
+            switch trigger {
+            case .afterSuccess(let id):
+                lines.append(prefix + "after_success: \(scalar(id))")
+            case .every(let minutes):
+                lines.append(prefix + "every: \(max(1, minutes))m")
+            case .at(let time, let days):
+                lines.append(prefix + "at: \"\(time.string)\"")
+                if !days.isEmpty {
+                    lines.append((nested ? "    " : "") + "days: [\(days.sorted().map(\.rawValue).joined(separator: ", "))]")
+                }
             }
-        case .manual:
-            break
         }
         // Pausing stops a schedule, so a job without one has nothing to pause.
         if !job.enabled, job.schedule != .manual { lines.append("enabled: false") }

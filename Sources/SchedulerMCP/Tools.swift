@@ -102,6 +102,9 @@ public final class SchedulerTools {
             "started": Self.time(run.start),
             "started_by": .string(Self.startedBy(run.trigger)),
         ]
+        if let trigger = run.startTrigger { fields["start_trigger"] = Self.describe(trigger) }
+        if let name = run.sourceName { fields["source_name"] = .string(name) }
+        if let id = run.sourceRunID { fields["source_run_id"] = .string(id) }
         if let end = run.end { fields["ended"] = Self.time(end) }
         if let duration = run.duration { fields["duration_seconds"] = Self.seconds(duration) }
         if let code = run.exitCode { fields["exit_code"] = .int(Int(code)) }
@@ -116,12 +119,26 @@ public final class SchedulerTools {
         case .manual: "user"
         case .group: "group run"
         case .agent: "agent"
+        case .afterSuccess: "after_success"
         }
+    }
+
+    private static func describe(_ trigger: StartTrigger) -> Value {
+        if let id = trigger.source { return ["after_success": .string(id)] }
+        guard case .object(var fields) = describe(trigger.clockSchedule ?? .manual) else { return [:] }
+        fields["kind"] = nil
+        fields["text"] = nil
+        return .object(fields)
     }
 
     private static func describe(_ schedule: Schedule) -> Value {
         var fields: [String: Value] = ["text": .string(ScheduleText.summary(schedule))]
         switch schedule {
+        case .triggers(let list):
+            if list.count == 1, let id = list.first?.source {
+                fields["kind"] = "after_success"
+                fields["after_success"] = .string(id)
+            } else { fields["kind"] = "multiple" }
         case .manual:
             fields["kind"] = "manual"
         case .every(let minutes):
@@ -153,14 +170,18 @@ public final class SchedulerTools {
         var fields: [String: Value] = [
             "id": .string(job.id),
             "name": .string(job.name),
+            "description": .string(job.description),
             "run": .string(job.run),
             "args": .array(job.arguments.map(Value.string)),
             "schedule": Self.describe(job.schedule),
+            "start_triggers": .array(job.startTriggers.map(Self.describe)),
             "enabled": .bool(job.enabled),
             "status": .string(Self.name(engine.status(of: job.id))),
             "running": .bool(engine.isRunning(job.id)),
             "file": .string(engine.jobs.fileURL(for: job.id).path),
         ]
+        let issues = job.startTriggers.compactMap(\.source).compactMap { engine.jobs.problem(source: $0, target: job.id) }
+        if !issues.isEmpty { fields["trigger_errors"] = .array(issues.map(Value.string)) }
         if let group = entry.groupID { fields["group"] = .string(group) }
         if let script = job.scriptURL { fields["script"] = .string(script.path) }
         if let next = engine.scheduler.nextRuns[job.id] { fields["next_run"] = Self.time(next) }
@@ -176,6 +197,7 @@ public final class SchedulerTools {
         var fields: [String: Value] = [
             "id": .string(group.id),
             "name": .string(group.name),
+            "description": .string(group.description),
             "jobs": .array(group.jobIDs.map(Value.string)),
             "file": .string(engine.jobs.fileURL(for: group.id).path),
         ]
@@ -231,6 +253,25 @@ public final class SchedulerTools {
 
     /// The schedule the arguments ask for, or nil when they say nothing about it.
     private func schedule(_ arguments: Arguments) throws -> Schedule? {
+        if let raw = arguments.values["start_triggers"] {
+            guard case .array(let rows) = raw, !["at","every_minutes","manual","days"].contains(where: arguments.has) else {
+                throw ToolFailure("Give start_triggers as a list without legacy schedule fields.")
+            }
+            var list: [StartTrigger] = []
+            for row in rows {
+                guard case .object(let fields) = row, Set(fields.keys).isSubset(of: ["at","days","every_minutes","after_success"]) else {
+                    throw ToolFailure("Each trigger needs at, every_minutes or after_success.")
+                }
+                let args = Arguments(values: fields)
+                if let source = try args.optionalString("after_success") {
+                    guard fields.count == 1 else { throw ToolFailure("Give after_success on its own.") }
+                    list.append(.afterSuccess(jobID: source))
+                } else if let clock = try schedule(args)?.startTriggers.first {
+                    list.append(clock.normalized)
+                } else { throw ToolFailure("Empty trigger.") }
+            }
+            return .triggers(list)
+        }
         let at = try arguments.optionalString("at")
         let every = try arguments.optionalInt("every_minutes")
         let manual = try arguments.optionalBool("manual") ?? false
@@ -420,18 +461,20 @@ public final class SchedulerTools {
     func createJob(_ arguments: Arguments) throws -> Value {
         // Everything is checked before anything is written.
         let name = try name(arguments)
+        let description = try arguments.optionalString("description") ?? ""
         let run = try arguments.optionalString("run") ?? ""
         let args = try arguments.optionalStrings("args") ?? []
         let schedule = try schedule(arguments) ?? .manual
         let enabled = try arguments.optionalBool("enabled") ?? true
         let groupID = try arguments.optionalString("group")
         if let groupID { _ = try group(groupID) }
-        var job = try engine.jobs.create(name: name, in: groupID)
-        job.run = run
-        job.arguments = args
-        job.schedule = schedule
-        job.enabled = enabled
-        try engine.jobs.update(job)
+        let job = try engine.jobs.create(name: name, in: groupID) { job in
+            job.description = description
+            job.run = run
+            job.arguments = args
+            job.schedule = schedule
+            job.enabled = enabled
+        }
         return try current(job.id)
     }
 
@@ -442,9 +485,13 @@ public final class SchedulerTools {
         }
         var job = entry.job
         if arguments.has("name") { job.name = try name(arguments) }
+        if let description = try arguments.optionalString("description") { job.description = description }
         if let run = try arguments.optionalString("run") { job.run = run }
         if let args = try arguments.optionalStrings("args") { job.arguments = args }
-        if let schedule = try schedule(arguments) { job.schedule = schedule }
+        if let schedule = try schedule(arguments) {
+            job.schedule = schedule
+            if job.isManual { job.enabled = true }
+        }
         if let enabled = try arguments.optionalBool("enabled") { job.enabled = enabled }
         guard job != entry.job else { return describe(entry) }
         try engine.jobs.update(job)
@@ -453,8 +500,9 @@ public final class SchedulerTools {
 
     func deleteJob(_ arguments: Arguments) throws -> Value {
         let entry = try job(arguments)
+        let affected = engine.jobs.dependents(of: [entry.id]).map { Value.string($0.id) }
         try engine.delete(entry.id)
-        return ["deleted": .string(entry.id), "name": .string(entry.job.name)]
+        return ["triggers_removed_from": .array(affected), "deleted": .string(entry.id), "name": .string(entry.job.name)]
     }
 
     private static let busy = "The job is running, and a running job cannot be moved. Stop it first, or wait for it to end."
@@ -496,24 +544,28 @@ public final class SchedulerTools {
     }
 
     func createGroup(_ arguments: Arguments) throws -> Value {
-        let made = try engine.jobs.createGroup(name: try name(arguments))
+        let made = try engine.jobs.createGroup(name: try name(arguments), description: try arguments.optionalString("description") ?? "")
         return describe(try group(made.id))
     }
 
-    func renameGroup(_ arguments: Arguments) throws -> Value {
+    func updateGroup(_ arguments: Arguments, renameOnly: Bool = false) throws -> Value {
         let group = try group(try arguments.string("id"))
-        let name = try name(arguments)
+        let name = !renameOnly && !arguments.has("name") ? nil : try name(arguments)
+        let description = !renameOnly ? try arguments.optionalString("description") : nil
         guard group.error == nil else {
             throw ToolFailure("\(group.fileName) has an error, so it cannot be changed from here. Fix the file first.")
         }
-        if group.name != name { try engine.jobs.renameGroup(group.id, to: name) }
+        if (name ?? group.name) != group.name || (description ?? group.description) != group.description {
+            try engine.jobs.updateGroup(group.id, name: name, description: description)
+        }
         return describe(try self.group(group.id))
     }
 
     func deleteGroup(_ arguments: Arguments) throws -> Value {
         let group = try group(try arguments.string("id"))
+        let affected = engine.jobs.dependents(of: Set(group.jobIDs)).map { Value.string($0.id) }
         try engine.deleteGroup(group.id)
-        return ["deleted": .string(group.id), "name": .string(group.name), "jobs_removed": .int(group.jobIDs.count)]
+        return ["triggers_removed_from": .array(affected), "deleted": .string(group.id), "name": .string(group.name), "jobs_removed": .int(group.jobIDs.count)]
     }
 
     func writeScript(_ arguments: Arguments) throws -> Value {
@@ -555,7 +607,7 @@ extension SchedulerTools {
     private static let jobID = text("The job's id, as list_jobs gives it: \"SCH-12\", or \"<group id>/<job>\" for a job in a group.")
     private static let groupID = text("The group's id, as list_jobs gives it.")
     private static let waitSeconds = number("How long to wait for the end before answering, in seconds, up to 600. Default 0: answer at once.")
-    private static let scheduleFields: [String: Value] = [
+    private static let clockFields: [String: Value] = [
         "at": text("Run at this time of day, 24-hour, such as \"09:30\"."),
         "days": [
             "type": "array",
@@ -563,8 +615,15 @@ extension SchedulerTools {
             "description": "With at: only on these days. Left out, every day.",
         ],
         "every_minutes": number("Run every this many minutes, aligned to the clock (15 means :00, :15, :30, :45)."),
-        "manual": flag("True for no schedule: the job runs only when it is started."),
     ]
+    private static let scheduleFields: [String: Value] = clockFields.merging([
+        "start_triggers": [
+            "type": "array",
+            "description": "Replace all automatic triggers. Any one starts the job. Empty means manual. Each item has at (optional days), every_minutes or after_success (job id). Use instead of legacy scheduling fields.",
+            "items": object(clockFields.merging(["after_success": jobID]) { first, _ in first }),
+        ],
+        "manual": flag("True for no schedule: the job runs only when it is started."),
+    ]) { first, _ in first }
 
     private static let see: Tool.Annotations = [.readOnly, .closedWorld]
     private static let act: Tool.Annotations = [.readOnly(false), .openWorld]
@@ -573,7 +632,7 @@ extension SchedulerTools {
 
     static let instructions = """
         Scheduler runs scripts on this Mac: at a time of day, every few minutes, or only when started. \
-        A job is one script and its schedule. A group holds jobs in a run order and can be run in order \
+        A job has one script and zero or more independent start_triggers, including after_success. A group holds jobs in a run order and can be run in order \
         (stopping at the first failure) or all together. Start with list_jobs to get the ids. \
         Jobs run as the person who owns this Mac, so create, change and run them only as they asked.
         """
@@ -673,10 +732,11 @@ extension SchedulerTools {
         Definition(
             tool: Tool(
                 name: "create_job",
-                description: "Creates a job. Give at (with optional days) or every_minutes for a schedule; with neither, the job runs only when started. run is the path of the script; write_script can create it afterwards.",
+                description: "Creates a job. Give start_triggers or a single legacy schedule. Defaults to manual. run is the path of the script; write_script can create it afterwards.",
                 inputSchema: object(
                     [
                         "name": text("The job's name."),
+                        "description": text("Multiline description. Empty clears it."),
                         "run": text("The script's path. May start with ~."),
                         "args": args,
                         "group": text("Put it at the end of this group. Left out, the job stands on its own."),
@@ -689,11 +749,12 @@ extension SchedulerTools {
         Definition(
             tool: Tool(
                 name: "update_job",
-                description: "Changes a job's name, script path, arguments, schedule or whether it is paused. Only what is given changes.",
+                description: "Changes a job's name, description, script path, arguments, start triggers or whether it is paused. A supplied schedule replaces all triggers. Omit scheduling fields to preserve them.",
                 inputSchema: object(
                     [
                         "id": jobID,
                         "name": text("A new name. The id stays the same."),
+                        "description": text("Multiline description. Empty clears it."),
                         "run": text("A new script path."),
                         "args": args,
                         "enabled": flag("False pauses the job's schedule; true resumes it."),
@@ -729,10 +790,19 @@ extension SchedulerTools {
             tool: Tool(
                 name: "create_group",
                 description: "Creates an empty group. create_job or move_job puts jobs in it.",
-                inputSchema: object(["name": text("The group's name.")], required: ["name"]),
+                inputSchema: object(["name": text("The group's name."), "description": text("Multiline description.")], required: ["name"]),
                 title: "Create group", annotations: add
             ),
             run: { try $0.createGroup($1) }
+        ),
+        Definition(
+            tool: Tool(
+                name: "update_group",
+                description: "Change a group's name or multiline description.",
+                inputSchema: object(["id": groupID, "name": text("New name."), "description": text("Empty clears it.")], required: ["id"]),
+                title: "Update group", annotations: change
+            ),
+            run: { try $0.updateGroup($1) }
         ),
         Definition(
             tool: Tool(
@@ -741,7 +811,7 @@ extension SchedulerTools {
                 inputSchema: object(["id": groupID, "name": text("The new name.")], required: ["id", "name"]),
                 title: "Rename group", annotations: change
             ),
-            run: { try $0.renameGroup($1) }
+            run: { try $0.updateGroup($1, renameOnly: true) }
         ),
         Definition(
             tool: Tool(

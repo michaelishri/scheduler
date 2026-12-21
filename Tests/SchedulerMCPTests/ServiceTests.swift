@@ -141,7 +141,7 @@ import Testing
 
         let (client, info) = try await httpClient(port: port, token: service.token, mode: .automatic)
         #expect(info.isStateless && info.protocolVersion == "2026-07-28" && info.serverInfo?.name == "scheduler")
-        #expect(try await client.listTools().tools.count == 17)
+        #expect(try await client.listTools().tools.count == 18)
         let ran = try await client.callTool(name: "run_job", arguments: ["id": "hello", "wait_seconds": 20])
         #expect(!ran.isError && ran.at("run.status") == "succeeded" && ran.at("output") == "over http")
         await client.disconnect()
@@ -149,7 +149,7 @@ import Testing
         // An older client, which opens with the initialize handshake.
         let (older, olderInfo) = try await httpClient(port: port, token: service.token, mode: .handshake)
         #expect(!olderInfo.isStateless && olderInfo.protocolVersion == "2025-11-25")
-        #expect(try await older.listTools().tools.count == 17)
+        #expect(try await older.listTools().tools.count == 18)
         let made = try await older.callTool(name: "create_job", arguments: ["name": "From an older client"])
         #expect(!made.isError && engine.jobs.entry("SCH-1")?.job.name == "From an older client")
         await older.disconnect()
@@ -268,7 +268,7 @@ import Testing
             let info = try await client.connect(transport: transport)
             #expect(info.isStateless && info.serverInfo?.name == "scheduler")
             #expect(await eventually { service.helperConnections == 1 })
-            #expect(try await client.listTools().tools.count == 17)
+            #expect(try await client.listTools().tools.count == 18)
             let ran = try await client.callTool(name: "run_job", arguments: ["id": "hello", "wait_seconds": 20])
             #expect(!ran.isError && ran.at("output") == "through the command")
             let made = try await client.callTool(name: "create_group", arguments: ["name": "Made through the command"])

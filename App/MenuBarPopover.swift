@@ -91,7 +91,7 @@ struct MenuBarPopover: View {
     }
 
     private func nextText(now: Date) -> String {
-        guard let soonest = model.engine.scheduler.nextRuns.values.min() else { return "Nothing scheduled" }
+        guard let soonest = model.engine.scheduler.nextRuns.values.min() else { return model.engine.jobs.jobs.contains { $0.enabled && $0.startTriggers.contains { $0.source != nil } } ? "Waiting for success" : "Nothing scheduled" }
         return "Next \(ScheduleText.next(soonest, now: now, calendar: .current))"
     }
 
@@ -128,7 +128,30 @@ struct QuitRow: View {
     }
 }
 
+private final class OutputPeek {
+    var id = ""
+    var count = 0
+    var parser = TerminalOutput()
+    var lines = [TerminalOutput.Line]()
+
+    func update(id: String, text: String) {
+        if self.id != id || count > text.utf8.count {
+            self.id = id
+            count = 0
+            parser = TerminalOutput()
+            lines.removeAll()
+        }
+        guard text.utf8.count > count else { return }
+        parser.feed(String(decoding: text.utf8.dropFirst(count), as: UTF8.self)) {
+            lines.append(Array($0.prefix(256)))
+            if lines.count > 6 { lines.removeFirst() }
+        }
+        count = text.utf8.count
+    }
+}
+
 struct PopoverRow: View {
+    @State private var peek = OutputPeek()
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -197,7 +220,7 @@ struct PopoverRow: View {
                     // One row per line, cut short rather than wrapped: this is a glance, not the full output.
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(tail(of: latest).enumerated()), id: \.offset) { _, line in
-                            Text(line.isEmpty ? " " : line)
+                            Text(line)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .frame(height: Self.peekLine)
@@ -235,6 +258,7 @@ struct PopoverRow: View {
                 NSApp.activate()
             }
         }
+        .help(model.engine.jobs.details(entry.job))
         .accessibilityElement(children: .contain)
     }
 
@@ -248,7 +272,7 @@ struct PopoverRow: View {
         if entry.error != nil { return "File error · using last valid settings" }
         guard let latest = item.latest else {
             // Never run: say when it will.
-            let summary = ScheduleText.summary(entry.job.schedule)
+            let summary = model.engine.jobs.summary(entry.job)
             if entry.job.run.isEmpty { return "No script chosen" }
             if entry.job.isManual { return summary }
             if !entry.job.enabled { return "\(summary) · paused" }
@@ -278,14 +302,17 @@ struct PopoverRow: View {
     private static let peekLine: CGFloat = 11 * 1.55
 
     /// The last few lines of a run, as the output panel would show it.
-    private func tail(of run: RunRecord) -> [String] {
-        let transcript = run.transcript(
-            command: entry.job.scriptURL.map { Job.abbreviate($0) } ?? entry.job.run,
-            output: model.engine.runs.output(of: run)
-        )
-        var lines = transcript.split(separator: "\n", omittingEmptySubsequences: false)
-        if lines.last == "" { lines.removeLast() }
-        // Six rows in all: while it runs, the last one holds the cursor.
-        return lines.suffix(run.status == .running ? 5 : 6).map(String.init)
+    private func tail(of run: RunRecord) -> [AttributedString] {
+        let command = entry.job.scriptURL.map { Job.abbreviate($0) } ?? entry.job.run
+        peek.update(id: entry.id + "/" + run.id, text: model.engine.runs.output(of: run))
+        var lines = ["$ \(command)".map { TerminalOutput.Glyph($0) }] + peek.lines
+        if !peek.parser.line.isEmpty { lines.append(peek.parser.line) }
+        if let footer = run.footer { lines.append(footer.map { TerminalOutput.Glyph($0) }) }
+        let renderer = TerminalRenderer()
+        return lines.suffix(run.status == .running ? 5 : 6).map { line in
+            let value = renderer.styled(line.isEmpty ? [.init(" ")] : Array(line.prefix(256)))
+            value.removeAttribute(.font, range: NSRange(location: 0, length: value.length))
+            return AttributedString(value)
+        }
     }
 }

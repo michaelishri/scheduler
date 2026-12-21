@@ -94,7 +94,7 @@ struct OutputTab: View {
                 Button {
                     guard let run else { return }
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.engine.runs.output(of: run), forType: .string)
+                    NSPasteboard.general.setString(TerminalOutput.clean(model.engine.runs.output(of: run)), forType: .string)
                 } label: {
                     Glyph(.copy)
                 }
@@ -195,6 +195,7 @@ struct RunRow: View {
                     .padding(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(run.triggerText)
+                    .help(run.triggerText)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, 10)
@@ -269,13 +270,11 @@ struct TerminalPanel: View {
     var body: some View {
         @Bindable var model = model
         let live = model.isLive(run)
-        let text = run.map { run in
-            run.transcript(
-                command: entry.job.scriptURL.map { Job.abbreviate($0) } ?? entry.job.run,
-                output: model.engine.runs.output(of: run)
-            )
-        } ?? "No runs yet. Press Run now to try this job."
-        LogView(text: text, isLive: live, follow: $model.follow, inset: large ? NSSize(width: 13, height: 16) : NSSize(width: 11, height: 14))
+        let command = entry.job.scriptURL.map { Job.abbreviate($0) } ?? entry.job.run
+        let heading = run == nil ? "No runs yet. Press Run now to try this job." : "$ \(command)\n"
+        LogView(identity: entry.id + "/" + (run?.id ?? "") + heading, command: heading,
+                text: run.map { model.engine.runs.output(of: $0) } ?? "", footer: run?.footer,
+                searchable: large && run != nil, isLive: live, follow: $model.follow, inset: large ? NSSize(width: 13, height: 16) : NSSize(width: 11, height: 14))
             .background(Theme.terminal)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.terminalBorder))

@@ -5,6 +5,7 @@ import SwiftUI
 struct GroupDetail: View {
     @Environment(AppModel.self) private var model
     let group: GroupEntry
+    @State private var addingDescription = false
 
     var body: some View {
         let entries = model.engine.jobs.entries(in: group.id)
@@ -13,12 +14,15 @@ struct GroupDetail: View {
             // Title, the group's file and the main action.
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(group.name)
-                        .font(.system(size: 20, weight: .bold))
-                        .tracking(-0.2)
-                        .lineLimit(1)
-                        .frame(height: 28)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text(group.name)
+                            .font(.system(size: 20, weight: .bold))
+                            .tracking(-0.2)
+                            .lineLimit(1)
+                            .frame(height: 28)
+                            .accessibilityAddTraits(.isHeader)
+                        DescriptionInfo(text: group.description)
+                    }
                     Text(Job.abbreviate(model.engine.jobs.fileURL(for: group.id)))
                         .font(Theme.mono())
                         .foregroundStyle(Theme.secondary)
@@ -76,6 +80,21 @@ struct GroupDetail: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if group.hasValidSettings {
+                        if addingDescription || !group.description.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                DescriptionEditor(value: group.description) { text in
+                                    do {
+                                        try model.engine.jobs.updateGroup(group.id, description: text)
+                                        addingDescription = false
+                                    } catch { model.alertMessage = error.localizedDescription }
+                                }
+                            }
+                        } else {
+                            Button("Add description") { addingDescription = true }
+                                .buttonStyle(.link)
+                        }
+                    }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("Jobs")
                             .font(Theme.heading)
@@ -103,7 +122,7 @@ struct GroupDetail: View {
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.cardBorder))
                     } else {
                         GroupJobList(group: group, entries: entries, run: run)
-                        Text("Run all in order starts these one after another, top to bottom, and stops at the first failure. Run all together, under the arrow, starts them all at once. A job with its own schedule still runs on it.")
+                        Text("Run all in order starts these one after another, top to bottom, and stops at the first failure. Run all together, under the arrow, starts them all at once. Jobs can also have their own start triggers.")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.secondary)
                             .paragraph(12)
@@ -200,7 +219,11 @@ struct GroupSummary: View {
         let next = entries
             .compactMap { entry in model.engine.scheduler.nextRuns[entry.id].map { (entry, $0) } }
             .min { $0.1 < $1.1 }
-        guard let next else { return ("No scheduled runs", "No scheduled runs") }
+        guard let next else {
+            let waiting = entries.contains { $0.job.enabled && $0.job.startTriggers.contains { $0.source != nil } }
+            let text = waiting ? "Waiting for success" : "No scheduled runs"
+            return (text, text)
+        }
         let when = ScheduleText.next(next.1, now: now, calendar: .current)
         return ("Next: \(next.0.job.name), \(when)", "Next: \(when)")
     }
@@ -391,6 +414,7 @@ struct GroupJobRow: View {
                         .lineLimit(1)
                         .line()
                     Text(schedule)
+                        .help(model.engine.jobs.details(entry.job))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.secondary)
                         .lineLimit(1)
@@ -441,7 +465,7 @@ struct GroupJobRow: View {
 
     private var schedule: String {
         if entry.job.run.isEmpty { return "No script chosen" }
-        return ScheduleText.summary(entry.job.schedule)
+        return model.engine.jobs.summary(entry.job)
     }
 
     /// "Today 01:30 · 41.0s", "Failed · Today 03:00", and during a run in order "Done · 52.0s", "Running · 18s" or "Waiting".
@@ -484,7 +508,9 @@ struct GroupJobRow: View {
         if entry.job.isManual { return "Not scheduled" }
         if !entry.job.enabled { return "Paused" }
         if entry.job.run.isEmpty { return "Waiting for a script" }
-        guard let next = model.engine.scheduler.nextRuns[entry.id] else { return "Not scheduled" }
+        guard let next = model.engine.scheduler.nextRuns[entry.id] else {
+            return entry.job.startTriggers.contains { $0.source != nil } ? "Waiting for success" : "Not scheduled"
+        }
         let text = ScheduleText.next(next, now: now, calendar: .current)
         return text.prefix(1).uppercased() + text.dropFirst()
     }

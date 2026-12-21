@@ -32,7 +32,7 @@ import Testing
 
     static let names = [
         "list_jobs", "get_job", "list_runs", "get_output", "get_script", "run_job", "stop_job", "run_group", "stop_group",
-        "create_job", "update_job", "delete_job", "move_job", "create_group", "rename_group", "delete_group", "write_script",
+        "create_job", "update_job", "delete_job", "move_job", "create_group", "update_group", "rename_group", "delete_group", "write_script",
     ]
 
     @Test func offersTheSameToolsToNewAndOlderClients() async throws {
@@ -73,6 +73,22 @@ import Testing
         #expect(!olderInfo.isStateless && olderInfo.protocolVersion == "2025-11-25")
         await handshake.disconnect()
         await older.stop()
+    }
+
+    @Test func descriptions() async throws {
+        let engine = folder.makeEngine()
+        let (client, server) = try await connect(engine)
+        let note: Value = "first\nsecond"
+        let group = try await client.callTool(name: "create_group", arguments: ["name": "Notes", "description": note])
+        #expect(group.at("description") == note)
+        let made = try await client.callTool(name: "create_job", arguments: ["name": "Item", "description": note, "group": "notes"])
+        let id = try #require(made.at("id"))
+        #expect(try await client.callTool(name: "get_job", arguments: ["id": id]).at("description") == note)
+        #expect(try await client.callTool(name: "update_job", arguments: ["id": id, "description": ""]).at("description") == "")
+        #expect(try await client.callTool(name: "update_group", arguments: ["id": "notes", "description": "new"]).at("description") == "new")
+        #expect(try await client.callTool(name: "list_jobs").at("groups.0.description") == "new")
+        await client.disconnect()
+        await server.stop()
     }
 
     @Test func seesJobsAndGroups() async throws {
@@ -213,6 +229,22 @@ import Testing
         let idle = try await client.callTool(name: "stop_group", arguments: ["id": "release"])
         #expect(idle.isError)
 
+        await client.disconnect()
+        await server.stop()
+    }
+
+    @Test func multipleStartTriggers() async throws {
+        writeSamples()
+        let engine = folder.makeEngine()
+        let (client, server) = try await connect(engine)
+        let list: Value = [["every_minutes": 15], ["at": "11:00"], ["after_success": "backup/upload"]]
+        let made = try await client.callTool(name: "create_job", arguments: ["name": "Report", "start_triggers": list])
+        #expect(made.at("start_triggers") == list && made.at("schedule.kind") == "multiple")
+        let cycle = try await client.callTool(name: "update_job", arguments: [
+            "id": "backup/upload", "start_triggers": [["after_success": "SCH-1"]]])
+        #expect(cycle.isError)
+        let cleared = try await client.callTool(name: "update_job", arguments: ["id": "SCH-1", "start_triggers": []])
+        #expect(cleared.at("schedule.kind") == "manual")
         await client.disconnect()
         await server.stop()
     }

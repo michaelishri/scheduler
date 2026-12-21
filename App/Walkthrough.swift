@@ -97,12 +97,20 @@ enum Walkthrough {
               echo "warning: disk is nearly full" >&2
               exit 1
             fi
+            echo '| Disk | Result |'
+            echo '| --- | --- |'
+            printf '| Startup | \\033[32mHealthy\\033[0m |\\n'
             echo "OK"
 
             """, executable: true)
             write("scripts/slow-backup.sh", """
             #!/bin/bash
             echo "Starting backup of 80 folders"
+            seq 1 200
+            for wait_step in {1..100}; do
+              [ -f "\(scripts)/continue" ] && break
+              sleep 0.1
+            done
             for i in $(seq 1 80); do
               echo "[$i/80] copied folder-$i"
               sleep 0.25
@@ -894,6 +902,23 @@ enum Walkthrough {
             check("the paused job is not scheduled", engine.scheduler.nextRuns["renew-certs"] == nil)
             check("the other jobs have a next run", engine.scheduler.nextRuns.count == 3, "\(engine.scheduler.nextRuns.keys.sorted())")
 
+            model.showFilters()
+            model.query = "CERT"
+            model.statusFilter = .paused
+            check("search combines with status", engine.jobs.entries.filter { model.matches($0) }.map(\.id) == ["renew-certs"])
+            await picture("filter-paused")
+            model.filterExpanded = false
+            check("hiding filters keeps both criteria", model.activeFilterCount == 2)
+            await picture("filter-collapsed")
+            model.showFilters()
+            model.sidebar = .activity
+            model.statusFilter = .running
+            check("activity keeps search and can have no matches", !engine.jobs.entries.contains { model.matches($0) })
+            await picture("filter-empty")
+            model.clearFilters()
+            check("clearing closes the filter footer", !model.filterExpanded && !model.filtering)
+            model.sidebar = .groups
+
             // A quick run that succeeds.
             model.selection = "check-disk"
             model.tab = .runs
@@ -904,6 +929,18 @@ enum Walkthrough {
             check("Run now ran the script through the login shell", disk?.status == .succeeded && disk?.trigger == .manual, "\(String(describing: disk))")
             check("its output was captured", disk.map { engine.runs.output(of: $0).contains("OK\n") } ?? false, disk.map { engine.runs.output(of: $0) } ?? "")
             await picture("02-runs-succeeded")
+
+            model.tab = .output
+            await pause(0.4)
+            if let view = outputScroll?.documentView as? NSTextView {
+                check("the table is rendered and the following line survives", view.string.contains("└") && view.string.contains("Healthy") && view.string.contains("OK") && !view.string.contains("\u{1b}"))
+                LogView.find(.showFindInterface)
+                await pause(0.3)
+                check("Find opens on Output", outputScroll?.isFindBarVisible == true)
+                await picture("02-output-find")
+                LogView.find(.hideFindInterface)
+            } else { check("Output tab is visible", false) }
+            model.tab = .runs
 
             // A run that fails.
             model.selection = "renew-certs"
@@ -916,7 +953,16 @@ enum Walkthrough {
 
             // A slow run, watched live.
             model.selection = "slow-backup"
+            model.tab = .configuration
             model.runNow("slow-backup")
+            await until { engine.runs.latest("slow-backup").map { engine.runs.output(of: $0).contains("200") } == true }
+            for tab in [DetailTab.runs, .output] {
+                model.tab = tab
+                await pause(0.25)
+                check("opening silent live output follows on \(tab)", model.follow && outputScroll.map { isAtBottom($0) && $0.contentView.bounds.minY > 0 } == true)
+            }
+            write("scripts/continue", "ready")
+            model.tab = .runs
             await pause(1.6)
             let live = engine.runs.latest("slow-backup")
             let early = live.map { engine.runs.output(of: $0) } ?? ""
@@ -1259,6 +1305,23 @@ enum Walkthrough {
             model.commitNamePrompt()
             check("Rename changes the names and keeps the ids and the file", entry(made[2])?.job.name == "Publish site" && engine.jobs.group(group)?.name == "Site release" && fileText(group).hasPrefix("name: Site release\njobs:\n  - id: SCH-4\n    name: Publish site\n"), fileText(group).replacingOccurrences(of: "\n", with: " | "))
 
+            if var publish = entry(made[2])?.job {
+                publish.startTriggers = [.every(minutes: 60), .afterSuccess(jobID: made[0])]
+                model.update(publish)
+                model.selection = publish.id
+                model.tab = .configuration
+                await picture("34-start-triggers")
+                model.runNow(made[0])
+                let linked = await until(10) {
+                    let run = engine.runs.latest(publish.id)
+                    return run?.status == .succeeded && run?.trigger == .afterSuccess
+                        && run?.sourceRunID == engine.runs.latest(made[0])?.id
+                }
+                check("Build starts Publish and records the source run", linked)
+                publish.startTriggers = []
+                model.update(publish)
+            }
+
             // A mistake in the group's file.
             let good = fileText(group)
             write("jobs/\(group).yaml", good.replacingOccurrences(of: "name: Site release", with: "nmae: Site release"))
@@ -1590,7 +1653,7 @@ enum Walkthrough {
             check("a client of the 2026-07-28 revision is answered without a handshake", found.status == 200 && (about?["supportedVersions"] as? [String])?.contains(Self.newest) == true && serverName(found.answer) == "scheduler", "\(found)")
             let listed = await http("tools/list", port: port, token: token)
             let tools = ((listed.answer["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
-            check("it offers its 17 tools", tools.count == 17 && Set(["list_jobs", "run_job", "run_group", "create_job", "move_job", "delete_group", "write_script"]).isSubset(of: tools), "\(tools)")
+            check("it offers its 18 tools", tools.count == 18 && Set(["list_jobs", "run_job", "run_group", "create_job", "move_job", "delete_group", "write_script"]).isSubset(of: tools), "\(tools)")
 
             func call(_ name: String, _ arguments: [String: Any]) async -> ToolAnswer {
                 ToolAnswer(await http("tools/call", ["name": name, "arguments": arguments], port: port, token: token).answer)

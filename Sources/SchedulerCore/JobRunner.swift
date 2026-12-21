@@ -13,8 +13,8 @@ public final class JobRunner {
     @ObservationIgnored public var useLoginShell = true
     /// How long Stop waits after asking politely before it kills the script.
     @ObservationIgnored public var killGrace: TimeInterval = 5
-    /// Called when a run ends, with the job id.
-    @ObservationIgnored public var onFinish: ((String) -> Void)?
+    /// Called when a run ends, with the job and run ids.
+    @ObservationIgnored public var onFinish: ((String, String) -> Void)?
 
     private struct Active {
         let runID: String
@@ -36,9 +36,9 @@ public final class JobRunner {
 
     /// Starts the job's script. Returns nil when the job is already running.
     @discardableResult
-    public func start(_ job: Job, trigger: RunTrigger) -> RunRecord? {
+    public func start(_ job: Job, trigger: RunTrigger, cause: StartTrigger? = nil, sourceName: String? = nil, sourceRunID: String? = nil) -> RunRecord? {
         guard active[job.id] == nil else { return nil }
-        let record = store.begin(jobID: job.id, trigger: trigger, at: now())
+        let record = store.begin(jobID: job.id, trigger: trigger, at: now(), cause: cause, sourceName: sourceName, sourceRunID: sourceRunID)
 
         guard let script = job.scriptURL else {
             return fail(record, "No script has been chosen for this job.\n")
@@ -132,7 +132,7 @@ public final class JobRunner {
     private func fail(_ record: RunRecord, _ message: String) -> RunRecord {
         store.append(record.id, text: message)
         store.finish(record.id, status: .failed, exitCode: nil, signal: nil, at: now())
-        onFinish?(record.jobID)
+        onFinish?(record.jobID, record.id)
         return store.run(record.id, job: record.jobID) ?? record
     }
 
@@ -157,6 +157,6 @@ public final class JobRunner {
             result = .stopped
         }
         store.finish(runID, status: result, exitCode: exitCode, signal: signal, at: now())
-        onFinish?(jobID)
+        onFinish?(jobID, runID)
     }
 }

@@ -21,6 +21,7 @@ public struct GroupEntry: Identifiable, Equatable, Sendable {
     /// The group file's name without ".yaml".
     public let id: String
     public var name: String
+    public var description: String = ""
     /// The group's jobs in run order.
     public var jobIDs: [String]
     public var fileName: String
@@ -173,7 +174,7 @@ public final class JobStore {
                 ))
             case .group(let group):
                 groupList.append(GroupEntry(
-                    id: group.id, name: group.name, jobIDs: group.jobs.map(\.id), fileName: fileName,
+                    id: group.id, name: group.name, description: group.description, jobIDs: group.jobs.map(\.id), fileName: fileName,
                     error: state.error, hasValidSettings: state.hasValid
                 ))
                 members[group.id] = group.jobs.map { job in
@@ -273,8 +274,53 @@ public final class JobStore {
         return id
     }
 
+    public func problem(source: String, target: String) -> String? {
+        guard entry(source)?.hasValidSettings == true else { return "Missing source job: \(source)" }
+        var pending = [source]
+        var visited = Set<String>()
+        while let id = pending.popLast() {
+            if id == target { return "Circular trigger through \(source)" }
+            if visited.insert(id).inserted, let job = entry(id)?.job {
+                pending += job.startTriggers.compactMap(\.source)
+            }
+        }
+        return nil
+    }
+
+    public func label(_ trigger: StartTrigger) -> String {
+        if let id = trigger.source {
+            guard let source = entry(id) else { return "After \(id) succeeds" }
+            let name = source.job.name
+            let repeated = entries.contains { $0.id != id && $0.job.name == name }
+            return repeated ? "After \(name) (\(id)) succeeds" : "After \(name) succeeds"
+        }
+        return ScheduleText.summary(trigger.clockSchedule ?? .manual)
+    }
+
+    public func details(_ job: Job) -> String {
+        job.startTriggers.map { trigger in
+            if let id = trigger.source, let issue = problem(source: id, target: job.id) { return issue }
+            return label(trigger)
+        }.joined(separator: "\n")
+    }
+
+    public func summary(_ job: Job) -> String {
+        job.startTriggers.count == 1 ? details(job) : ScheduleText.summary(job.schedule)
+    }
+
+    private func validate(_ job: Job) throws {
+        let list = job.startTriggers.map(\.normalized)
+        guard Set(list).count == list.count else { throw JobStoreError("Duplicate start trigger.") }
+        for trigger in list where entry(job.id)?.job.startTriggers.contains(trigger) != true {
+            if let id = trigger.source, let issue = problem(source: id, target: job.id) {
+                throw JobStoreError(issue)
+            }
+        }
+    }
+
     /// Writes a job's settings to its file: its own, or its group's.
     public func update(_ job: Job) throws {
+        try validate(job)
         guard let groupID = Job.groupID(of: job.id) else {
             try save(.job(job), id: job.id)
             return
@@ -290,15 +336,19 @@ public final class JobStore {
     /// Creates a new job, with the next SCH- id: on its own, in a new file named after the id, or at the end
     /// of a group. A job in a group starts with no schedule, since a group is usually run in order by hand.
     @discardableResult
-    public func create(name: String = "New job", in groupID: String? = nil) throws -> Job {
+    public func create(name: String = "New job", in groupID: String? = nil, configure: (inout Job) -> Void = { _ in }) throws -> Job {
         guard let groupID else {
-            let job = Job(id: nextJobID(), name: name, run: "", schedule: .every(minutes: 60), enabled: true)
+            var job = Job(id: nextJobID(), name: name, run: "", schedule: .every(minutes: 60), enabled: true)
+            configure(&job)
+            try validate(job)
             try save(.job(job), id: job.id)
             return job
         }
         var group = try requireGroup(groupID)
         let local = nextJobID()
-        let job = Job(id: Job.id(group: groupID, local: local), name: name, run: "", schedule: .manual, enabled: true)
+        var job = Job(id: Job.id(group: groupID, local: local), name: name, run: "", schedule: .manual, enabled: true)
+        configure(&job)
+        try validate(job)
         group.jobs.append(job)
         try save(.group(group), id: groupID)
         return job
@@ -306,93 +356,128 @@ public final class JobStore {
 
     /// Creates a new, empty group in its own file.
     @discardableResult
-    public func createGroup(name: String = "New group") throws -> JobGroup {
-        let group = JobGroup(id: freeFileID(JobFile.slug(name, fallback: "group")), name: name)
+    public func createGroup(name: String = "New group", description: String = "") throws -> JobGroup {
+        let group = JobGroup(id: freeFileID(JobFile.slug(name, fallback: "group")), name: name, description: description)
         try save(.group(group), id: group.id)
         return group
     }
 
     public func renameGroup(_ id: String, to name: String) throws {
+        try updateGroup(id, name: name)
+    }
+
+    public func updateGroup(_ id: String, name: String? = nil, description: String? = nil) throws {
         var group = try requireGroup(id)
-        group.name = name
+        if let name { group.name = name }
+        if let description { group.description = description }
         try save(.group(group), id: id)
     }
 
-    /// Removes a job. A job on its own has its file moved to the Trash; a job in a group is taken out of the group's file.
+    public func dependents(of ids: Set<String>) -> [Job] {
+        jobs.filter { !ids.contains($0.id) && !ids.isDisjoint(with: $0.startTriggers.compactMap(\.source)) }
+    }
+
     public func delete(_ id: String) throws {
-        if let groupID = Job.groupID(of: id) {
-            var group = try requireGroup(groupID)
-            group.jobs.removeAll { $0.id == id }
-            try save(.group(group), id: groupID)
-        } else {
-            try trashFile(id)
-        }
+        try change([id], removing: id)
     }
 
-    /// Moves a group's file, and so all its jobs, to the Trash.
     public func deleteGroup(_ id: String) throws {
-        try trashFile(id)
+        try change(Set(group(id)?.jobIDs ?? []), removing: id)
     }
 
-    private func trashFile(_ id: String) throws {
-        let url = fileURL(for: id)
-        if files.fileExists(atPath: url.path) {
-            try trash(url)
-        }
-        forget(id)
-    }
-
-    private func forget(_ id: String) {
-        removeCache(id)
-        guard states[id] != nil else { return }
-        var next = states
-        next[id] = nil
-        apply(next)
-    }
-
-    /// Puts a job at the end of a group, taking it out of where it was. Returns the job's new id.
     @discardableResult
     public func move(_ id: String, toGroup groupID: String) throws -> String {
-        guard let entry = entry(id), entry.hasValidSettings else {
-            throw JobStoreError("This job’s file cannot be read, so the job cannot be moved. Fix the file first.")
-        }
+        guard let entry = entry(id), entry.hasValidSettings else { throw JobStoreError("Fix the job file first.") }
         guard entry.groupID != groupID else { return id }
-        var target = try requireGroup(groupID)
+        let target = try requireGroup(groupID)
         var taken = Set(target.jobs.map { Job.localID(of: $0.id) })
         var job = entry.job
         job.id = Job.id(group: groupID, local: JobFile.free(Job.localID(of: id), taken: &taken))
-        target.jobs.append(job)
-        try save(.group(target), id: groupID)
-        try removeAfterMove(id)
+        try change([id], removing: id, moved: job)
         return job.id
     }
 
-    /// Takes a job out of its group and gives it a file of its own. Returns the job's new id.
     @discardableResult
     public func removeFromGroup(_ id: String) throws -> String {
         guard let entry = entry(id), entry.groupID != nil else { return id }
-        guard entry.hasValidSettings else {
-            throw JobStoreError("The group’s file cannot be read, so the job cannot be moved. Fix the file first.")
-        }
+        guard entry.hasValidSettings else { throw JobStoreError("Fix the group file first.") }
         var job = entry.job
         job.id = freeFileID(Job.localID(of: id))
-        try save(.job(job), id: job.id)
-        try removeAfterMove(id)
+        try change([id], removing: id, moved: job)
         return job.id
     }
 
-    /// The job now lives somewhere else, so its old place goes. Nothing is lost: an old file of its own is
-    /// removed outright rather than left in the Trash.
-    private func removeAfterMove(_ id: String) throws {
+    /// Combine edits by file, including links inside either group involved in a move.
+    private func change(_ ids: Set<String>, removing id: String, moved: Job? = nil) throws {
+        var edits: [String: JobDocument] = [:]
         if let groupID = Job.groupID(of: id) {
             var group = try requireGroup(groupID)
             group.jobs.removeAll { $0.id == id }
-            try save(.group(group), id: groupID)
-        } else {
-            let url = fileURL(for: id)
-            if files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
-            forget(id)
+            edits[groupID] = .group(group)
         }
+        if let moved {
+            if let groupID = moved.groupID {
+                var group = try requireGroup(groupID)
+                group.jobs.append(moved)
+                edits[groupID] = .group(group)
+            } else { edits[moved.id] = .job(moved) }
+        }
+        for var job in dependents(of: ids) {
+            job.startTriggers = job.startTriggers.compactMap { trigger in
+                guard let source = trigger.source, ids.contains(source) else { return trigger }
+                return moved.map { .afterSuccess(jobID: $0.id) }
+            }
+            if job.isManual { job.enabled = true }
+            if let groupID = job.groupID {
+                var group = try requireGroup(groupID)
+                if case .group(let updated)? = edits[groupID] { group = updated }
+                if let index = group.jobs.firstIndex(where: { $0.id == job.id }) { group.jobs[index] = job }
+                edits[groupID] = .group(group)
+            } else { edits[job.id] = .job(job) }
+        }
+        // A previously missing ID may already be referenced. Do not merge two
+        // distinct links or introduce a cycle by assigning it during a move.
+        if let moved, jobs.contains(where: { $0.startTriggers.contains(.afterSuccess(jobID: moved.id)) }) {
+            throw JobStoreError("The destination ID is referenced by an unresolved trigger. Repair that link first.")
+        }
+        for key in edits.keys {
+            if let state = states[key], state.error != nil || (try? String(contentsOf: state.url, encoding: .utf8)) != state.text {
+                throw JobStoreError("Fix or reload \(key) before changing its triggers.")
+            }
+        }
+        var next = states
+        var written: [String] = []
+        do {
+            for (key, document) in edits {
+                let text = JobFile.encode(document), url = fileURL(for: key)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                written.append(key)
+                next[key] = FileState(id: key, url: url, text: text, document: document, error: nil, hasValid: true)
+            }
+            if Job.groupID(of: id) == nil {
+                let url = fileURL(for: id)
+                if files.fileExists(atPath: url.path) {
+                    if moved == nil { try trash(url) } else { try files.removeItem(at: url) }
+                }
+                next[id] = nil
+                removeCache(id)
+            }
+        } catch {
+            var failures: [String] = []
+            for key in written.reversed() {
+                do {
+                    if let old = states[key] { try old.text.write(to: old.url, atomically: true, encoding: .utf8) }
+                    else { try files.removeItem(at: fileURL(for: key)) }
+                } catch { failures.append(key) }
+            }
+            reload()
+            if !failures.isEmpty {
+                throw JobStoreError("\(error.localizedDescription) Could not restore \(failures.joined(separator: ", ")).")
+            }
+            throw error
+        }
+        for key in written { if let state = next[key] { writeCache(key, text: state.text) } }
+        apply(next)
     }
 
     /// Changes a group's run order: the job at `from` ends up at `to`.
@@ -430,5 +515,24 @@ public final class JobStore {
 
     private func removeCache(_ id: String) {
         try? files.removeItem(at: cacheURL(id))
+    }
+}
+
+private func containsQuery(_ query: String, in fields: [String]) -> Bool {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty || fields.contains {
+        $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+}
+
+extension GroupEntry {
+    public func matches(_ query: String) -> Bool {
+        containsQuery(query, in: [name, description])
+    }
+}
+
+extension Job {
+    public func matches(_ query: String, group: GroupEntry?) -> Bool {
+        containsQuery(query, in: [name, description, run]) || group?.matches(query) == true
     }
 }
