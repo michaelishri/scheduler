@@ -42,7 +42,7 @@ struct LogView: NSViewRepresentable {
         var renderer = TerminalRenderer()
         var stable = 0
         var finished = false
-        var viewport: CGFloat = 0
+        private var layoutPending = false
         var hasCursor = false
         var cursorVisible = true
         var blink: Timer?
@@ -52,6 +52,45 @@ struct LogView: NSViewRepresentable {
         var movingItself = false
         var clipSize = NSSize.zero
         var pending = false
+
+        // SwiftUI can populate a new tab before its clip view has a usable width.
+        // Finished runs may never receive another updateNSView after that.
+        func updateWidth() {
+            guard let view = textView, let scroll = view.enclosingScrollView,
+                  let container = view.textContainer as? OutputContainer else { return }
+            let padding = 2 * view.textContainerInset.width
+            let available = scroll.contentView.bounds.width - padding
+            guard available > 2 * container.lineFragmentPadding else { return }
+            let width = max(available, renderer.width)
+            let wide = width > available
+            guard container.visibleWidth != available || container.containerSize.width != width
+                    || scroll.hasHorizontalScroller != wide || view.frame.width != width + padding else { return }
+
+            let wasMoving = movingItself
+            movingItself = true
+            defer { movingItself = wasMoving }
+            container.visibleWidth = available
+            scroll.hasHorizontalScroller = wide
+            container.widthTracksTextView = !wide
+            view.isHorizontallyResizable = wide
+            view.autoresizingMask = wide ? [] : [.width]
+            view.setFrameSize(NSSize(width: width + padding, height: view.frame.height))
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            // A wide table can keep the document width unchanged as ordinary lines reflow.
+            container.layoutManager?.textContainerChangedGeometry(container)
+        }
+
+        @objc func clipResized(_ note: Notification) {
+            // Coalesce notifications and let AppKit finish tiling its scrollers first.
+            guard !layoutPending else { return }
+            layoutPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                layoutPending = false
+                updateWidth()
+                pinToBottom()
+            }
+        }
 
         func pinToBottom() {
             guard !pending, isLive, follow.wrappedValue else { return }
@@ -90,7 +129,7 @@ struct LogView: NSViewRepresentable {
             defer { lastY = y }
             if clipSize != clip.bounds.size {
                 clipSize = clip.bounds.size
-                pinToBottom()
+                clipResized(note)
                 return
             }
             guard isLive, !movingItself, y < lastY - 1, follow.wrappedValue else { return }
@@ -138,11 +177,17 @@ struct LogView: NSViewRepresentable {
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.textContainerInset = inset
-        let container = OutputContainer(size: NSSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let container = OutputContainer(size: textView.maxSize)
         textView.replaceTextContainer(container)
         textView.layoutManager?.delegate = context.coordinator.pitch
         textView.setAccessibilityLabel("Run output")
 
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            context.coordinator, selector: #selector(Coordinator.clipResized(_:)),
+            name: NSView.frameDidChangeNotification, object: scroll.contentView
+        )
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             context.coordinator, selector: #selector(Coordinator.clipMoved(_:)),
@@ -158,6 +203,7 @@ struct LogView: NSViewRepresentable {
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         if active === coordinator { active = nil }
         NotificationCenter.default.removeObserver(coordinator)
+        coordinator.textView = nil
         coordinator.isLive = false
         coordinator.setBlinking(false)
     }
@@ -215,20 +261,7 @@ struct LogView: NSViewRepresentable {
             if let footer { storage.append(NSAttributedString(string: footer, attributes: attributes)) }
             storage.endEditing()
         }
-        let available = max(1, scroll.contentSize.width - 2 * inset.width)
-        let width = max(available, coordinator.renderer.width)
-        if let container = textView.textContainer as? OutputContainer,
-           width != coordinator.viewport || container.visibleWidth != available {
-            container.visibleWidth = available
-            container.layoutManager?.textContainerChangedGeometry(container)
-            coordinator.viewport = width
-            scroll.hasHorizontalScroller = width > available
-            textView.textContainer?.widthTracksTextView = width <= available
-            textView.isHorizontallyResizable = width > available
-            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            textView.setFrameSize(NSSize(width: width + 2 * inset.width, height: textView.frame.height))
-            textView.textContainer?.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        }
+        coordinator.updateWidth()
         if isLive, !coordinator.hasCursor {
             storage.append(NSAttributedString(string: Self.cursor, attributes: attributes))
             coordinator.hasCursor = true

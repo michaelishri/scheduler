@@ -829,6 +829,24 @@ enum Walkthrough {
             (find(main?.contentView, { ($0 as? NSTextView)?.isEditable == false }) as? NSTextView)?.enclosingScrollView
         }
 
+        // The saved string can be correct while TextKit wraps every character separately.
+        func checkOutputLine(_ sample: String, run: RunRecord) async {
+            let displayed = await until(2) {
+                guard let scroll = self.outputScroll, let view = scroll.documentView as? NSTextView,
+                      let layout = view.layoutManager, let container = view.textContainer else { return false }
+                let chars = (view.string as NSString).range(of: sample)
+                guard chars.location != NSNotFound else { return false }
+                layout.ensureLayout(for: container)
+                let glyphs = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                var line = NSRange()
+                let rect = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: &line)
+                let available = scroll.contentView.bounds.width - 2 * view.textContainerInset.width
+                return abs(rect.width - available) < 1 && NSMaxRange(line) >= NSMaxRange(glyphs)
+            }
+            check("\(model.tab) keeps \(run.jobID)’s selected output at the panel width",
+                  displayed && model.shownRun(of: run.jobID)?.id == run.id)
+        }
+
         func isAtBottom(_ scroll: NSScrollView) -> Bool {
             guard let document = scroll.documentView else { return false }
             return scroll.contentView.bounds.maxY >= document.frame.height - 4
@@ -932,6 +950,7 @@ enum Walkthrough {
 
             model.tab = .output
             await pause(0.4)
+            if let disk { await checkOutputLine("Startup disk is", run: disk) }
             if let view = outputScroll?.documentView as? NSTextView {
                 check("the table is rendered and the following line survives", view.string.contains("└") && view.string.contains("Healthy") && view.string.contains("OK") && !view.string.contains("\u{1b}"))
                 LogView.find(.showFindInterface)
@@ -941,6 +960,11 @@ enum Walkthrough {
                 LogView.find(.hideFindInterface)
             } else { check("Output tab is visible", false) }
             model.tab = .runs
+
+            if let disk {
+                await pause(0.2)
+                await checkOutputLine("Startup disk is", run: disk)
+            }
 
             // A run that fails.
             model.selection = "renew-certs"
@@ -1013,6 +1037,15 @@ enum Walkthrough {
             check("Newer is offered, Older is not", model.canStep("slow-backup", older: false) && !model.canStep("slow-backup", older: true))
             model.tab = .runs
             await picture("08-older-run-picked")
+            if let after {
+                for tab in [DetailTab.runs, .configuration, .runs, .output, .script, .output, .runs] {
+                    model.tab = tab
+                    await pause(0.2)
+                    if tab == .runs || tab == .output {
+                        await checkOutputLine("Starting backup of 80 folders", run: after)
+                    }
+                }
+            }
 
             // Configuration: edits in the app are written to the file.
             model.selection = "check-disk"
